@@ -1,299 +1,758 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>InboxFoundry</title>
-  <link rel="stylesheet" href="sidepanel.css">
-</head>
-<body>
-  <header class="topbar">
-    <div>
-      <h1>InboxFoundry</h1>
-      <p>Find, review and save the Gmail emails and attachments you need.</p>
-    </div>
-    <span id="version" class="pill"></span>
-  </header>
-
-  <main>
-    <section class="card status-card" aria-live="polite">
-      <div class="status-line"><strong id="status">Starting…</strong><span id="jobState" class="pill soft">Idle</span></div>
-      <div class="metrics">
-        <span><b id="inspected">0</b> opened</span>
-        <span><b id="matched">0</b> matched</span>
-        <span><b id="rejected">0</b> not matched</span>
-        <span><b id="failedThreads">0</b> unreadable</span>
-        <span><b id="filesDone">0</b> files saved</span>
-        <span><b id="filesProblem">0</b> file problems</span>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>InboxFoundry</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>InboxFoundry</h1>
+        <p>Find, review and save the Gmail emails and attachments you need.</p>
       </div>
-      <p id="rate" class="micro"></p>
-      <ul id="warnings" class="warnings" hidden></ul>
-    </section>
+      <span id="version" class="pill"></span>
+    </header>
 
-    <div id="notice" class="notice" role="alert" hidden>
-      <span id="noticeText"></span>
-      <button id="noticeClose" type="button" class="link" aria-label="Dismiss message">Dismiss</button>
-    </div>
-
-    <section id="consent" class="card consent" hidden>
-      <h2>Before your first export</h2>
-      <ul>
-        <li>Everything stays on this computer. InboxFoundry has no server, account, or analytics.</li>
-        <li>It reads your mail by opening each conversation in this Gmail tab, the way you would. <strong>Gmail marks each opened conversation as read.</strong></li>
-        <li>Captured mail is kept in this browser until you delete it, so you can review and resume.</li>
-        <li>Keep the Gmail tab open while it works.</li>
-      </ul>
-      <button id="acknowledge" type="button">I understand, continue</button>
-    </section>
-
-    <section class="card" id="searchSection">
-      <span class="eyebrow">Step 1 · Search</span>
-      <h2>What do you want to save?</h2>
-      <fieldset class="intent" id="intentChoices">
-        <legend class="visually-hidden">What to save</legend>
-        <label><input type="radio" name="intent" value="attachments" checked><span><strong>Attachments</strong><small>Files from matching mail</small></span></label>
-        <label><input type="radio" name="intent" value="emails"><span><strong>Emails</strong><small>The conversations themselves</small></span></label>
-        <label><input type="radio" name="intent" value="both"><span><strong>Both</strong><small>Conversations and their files</small></span></label>
-      </fieldset>
-      <div class="form">
-        <label>Where to look
-          <select id="scopeMode">
-            <option value="current-view">All pages of this search or view</option>
-            <option value="current-page">This page only</option>
-            <option value="selected">Conversations I ticked in Gmail</option>
-            <option value="current-thread">The conversation I have open</option>
-          </select>
-        </label>
-        <div id="searchFields" class="form">
-          <div class="two">
-            <label>From<input id="fFrom" placeholder="vendor@example.com"></label>
-            <label>To<input id="fTo" placeholder="me@example.com"></label>
-          </div>
-          <label>Subject<input id="fSubject" placeholder="quarterly statement"></label>
-          <label>Words in the email<input id="fKeywords" placeholder="invoice OR receipt"></label>
-          <div class="two">
-            <label>From date<input id="fAfter" type="date"></label>
-            <label>To date<input id="fBefore" type="date"></label>
-          </div>
-          <label>Gmail label<input id="fLabel" placeholder="receipts"></label>
+    <main>
+      <section class="card status-card" aria-live="polite">
+        <div class="status-line">
+          <strong id="status">Starting…</strong
+          ><span id="jobState" class="pill soft">Idle</span>
         </div>
-        <div class="two" id="fileFields">
-          <label>File name contains<input id="fFilename" placeholder="invoice, signed"></label>
-          <label>File type
-            <select id="fFileType">
-              <option value="all">Any file</option>
-              <option value="pdf">PDF</option>
-              <option value="image">Images</option>
-              <option value="spreadsheet">Spreadsheets</option>
-              <option value="document">Documents</option>
-              <option value="presentation">Presentations</option>
-              <option value="archive">ZIP / archives</option>
-              <option value="audio">Audio</option>
-              <option value="video">Video</option>
-              <option value="data">Data files</option>
-              <option value="emailCalendarContact">Email and calendar files</option>
+        <div class="metrics">
+          <span><b id="inspected">0</b> opened</span>
+          <span><b id="matched">0</b> matched</span>
+          <span><b id="rejected">0</b> not matched</span>
+          <span><b id="failedThreads">0</b> unreadable</span>
+          <span><b id="filesDone">0</b> files saved</span>
+          <span><b id="filesProblem">0</b> file problems</span>
+        </div>
+        <p id="rate" class="micro"></p>
+        <ul id="warnings" class="warnings" hidden></ul>
+      </section>
+
+      <div id="notice" class="notice" role="alert" hidden>
+        <span id="noticeText"></span>
+        <button
+          id="noticeClose"
+          type="button"
+          class="link"
+          aria-label="Dismiss message"
+        >
+          Dismiss
+        </button>
+      </div>
+
+      <section id="consent" class="card consent" hidden>
+        <h2>Before your first export</h2>
+        <ul>
+          <li>
+            Everything stays on this computer. InboxFoundry has no server,
+            account, or analytics.
+          </li>
+          <li>
+            It reads your mail by opening each conversation in this Gmail tab,
+            the way you would.
+            <strong>Gmail marks each opened conversation as read.</strong>
+          </li>
+          <li>
+            Captured mail is kept in this browser until you delete it, so you
+            can review and resume.
+          </li>
+          <li>Keep the Gmail tab open while it works.</li>
+        </ul>
+        <button id="acknowledge" type="button">I understand, continue</button>
+      </section>
+
+      <nav id="mainTabs" class="tabs" aria-label="Steps">
+        <button id="tabSearch" type="button" class="tab" aria-current="page">
+          1 · Search
+        </button>
+        <button id="tabReview" type="button" class="tab" disabled>
+          2 · Review and save
+        </button>
+      </nav>
+
+      <section class="card" id="searchSection">
+        <h2>What do you want to save?</h2>
+        <fieldset class="intent" id="intentChoices">
+          <legend class="visually-hidden">What to save</legend>
+          <label
+            ><input
+              type="radio"
+              name="intent"
+              value="attachments"
+              checked
+            /><span
+              ><strong>Attachments</strong
+              ><small>Files from matching mail</small></span
+            ></label
+          >
+          <label
+            ><input type="radio" name="intent" value="emails" /><span
+              ><strong>Emails</strong
+              ><small>The conversations themselves</small></span
+            ></label
+          >
+          <label
+            ><input type="radio" name="intent" value="both" /><span
+              ><strong>Both</strong
+              ><small>Conversations and their files</small></span
+            ></label
+          >
+        </fieldset>
+        <div class="form">
+          <label
+            >Where to look
+            <select id="scopeMode">
+              <option value="current-view">
+                All pages of this search or view
+              </option>
+              <option value="current-page">This page only</option>
+              <option value="selected">Conversations I ticked in Gmail</option>
+              <option value="current-thread">
+                The conversation I have open
+              </option>
             </select>
           </label>
-        </div>
-        <p class="query-preview"><span id="queryLabelText">Gmail search</span>: <code id="queryPreview"></code></p>
-      </div>
-
-      <details id="moreOptions">
-        <summary>More options</summary>
-        <div class="form">
-          <h3>Search</h3>
-          <label>Extra Gmail search text<input id="customQuery" placeholder="-from:noreply older_than:1y"></label>
-          <div class="two">
-            <label>Larger than (MB)<input id="largerMb" type="number" min="0" step="1"></label>
-            <label>Smaller than (MB)<input id="smallerMb" type="number" min="0" step="1"></label>
+          <div id="searchFields" class="form">
+            <div class="two">
+              <label
+                >From<input id="fFrom" placeholder="vendor@example.com"
+              /></label>
+              <label>To<input id="fTo" placeholder="me@example.com" /></label>
+            </div>
+            <label
+              >Subject<input id="fSubject" placeholder="quarterly statement"
+            /></label>
+            <label
+              >Words in the email<input
+                id="fKeywords"
+                placeholder="invoice OR receipt"
+            /></label>
+            <div class="two">
+              <label>From date<input id="fAfter" type="date" /></label>
+              <label>To date<input id="fBefore" type="date" /></label>
+            </div>
+            <label
+              >Gmail label<input id="fLabel" placeholder="receipts"
+            /></label>
           </div>
-          <label class="check"><input id="inAnywhere" type="checkbox">Include Spam and Trash</label>
-          <label class="check"><input id="incremental" type="checkbox">Skip mail already saved from this same search (new replies are still picked up)</label>
-
-          <h3>Extra rules checked inside each conversation</h3>
-          <p class="micro">These need every conversation in the search to be opened, so prefer the search fields above when you can.</p>
-          <label>Must contain<textarea id="includeTerms" rows="2" placeholder="One per line, or separated by commas. Use &quot;quotes&quot; to keep a comma."></textarea></label>
-          <label>Must not contain<textarea id="excludeTerms" rows="2" placeholder="newsletter, unsubscribe"></textarea></label>
-          <div class="two">
-            <label>Terms must match
-              <select id="includeMode"><option value="any">Any term</option><option value="all">All terms</option></select>
-            </label>
-            <label>Match style
-              <select id="matchType">
-                <option value="contains">Contains</option>
-                <option value="exact">Exact field</option>
-                <option value="startsWith">Starts with</option>
-                <option value="endsWith">Ends with</option>
-                <option value="wildcard">Wildcard (* and ?)</option>
+          <div class="two" id="fileFields">
+            <label
+              >File name contains<input
+                id="fFilename"
+                placeholder="invoice, signed"
+            /></label>
+            <label
+              >File type
+              <select id="fFileType">
+                <option value="all">Any file</option>
+                <option value="pdf">PDF</option>
+                <option value="image">Images</option>
+                <option value="spreadsheet">Spreadsheets</option>
+                <option value="document">Documents</option>
+                <option value="presentation">Presentations</option>
+                <option value="archive">ZIP / archives</option>
+                <option value="audio">Audio</option>
+                <option value="video">Video</option>
+                <option value="data">Data files</option>
+                <option value="emailCalendarContact">
+                  Email and calendar files
+                </option>
               </select>
             </label>
           </div>
-          <fieldset><legend>Look in</legend><div id="fields" class="checks">
-            <label><input type="checkbox" value="subject" checked>Subject</label>
-            <label><input type="checkbox" value="body" checked>Body</label>
-            <label><input type="checkbox" value="sender" checked>Sender</label>
-            <label><input type="checkbox" value="recipients" checked>Recipients</label>
-            <label><input type="checkbox" value="attachmentNames" checked>File names</label>
-            <label><input type="checkbox" value="headers">Visible headers</label>
-            <label><input type="checkbox" value="html">Raw HTML</label>
-          </div></fieldset>
-          <div class="checks vertical">
-            <label><input id="wholeWord" type="checkbox">Whole words only</label>
-            <label><input id="caseSensitive" type="checkbox">Case-sensitive</label>
-          </div>
-          <div class="two">
-            <label>Save
-              <select id="threadMode"><option value="whole-thread">The whole conversation</option><option value="matching-messages">Only matching messages</option></select>
+          <p class="query-preview">
+            <span id="queryLabelText">Gmail search</span>:
+            <code id="queryPreview"></code>
+          </p>
+        </div>
+
+        <details id="moreOptions">
+          <summary>More options</summary>
+          <div class="form">
+            <h3>Search</h3>
+            <label
+              >Extra Gmail search text<input
+                id="customQuery"
+                placeholder="-from:noreply older_than:1y"
+            /></label>
+            <div class="two">
+              <label
+                >Larger than (MB)<input
+                  id="largerMb"
+                  type="number"
+                  min="0"
+                  step="1"
+              /></label>
+              <label
+                >Smaller than (MB)<input
+                  id="smallerMb"
+                  type="number"
+                  min="0"
+                  step="1"
+              /></label>
+            </div>
+            <label class="check"
+              ><input id="inAnywhere" type="checkbox" />Include Spam and
+              Trash</label
+            >
+            <label class="check"
+              ><input id="incremental" type="checkbox" />Skip mail already saved
+              from this same search (new replies are still picked up)</label
+            >
+
+            <h3>Extra rules checked inside each conversation</h3>
+            <p class="micro">
+              These need every conversation in the search to be opened, so
+              prefer the search fields above when you can.
+            </p>
+            <label
+              >Must contain<textarea
+                id="includeTerms"
+                rows="2"
+                placeholder='One per line, or separated by commas. Use "quotes" to keep a comma.'
+              ></textarea>
             </label>
-            <label>All terms may match
-              <select id="ruleScope"><option value="single-message">Within one message</option><option value="thread">Across the conversation</option></select>
+            <label
+              >Must not contain<textarea
+                id="excludeTerms"
+                rows="2"
+                placeholder="newsletter, unsubscribe"
+              ></textarea>
             </label>
-          </div>
+            <div class="two">
+              <label
+                >Terms must match
+                <select id="includeMode">
+                  <option value="any">Any term</option>
+                  <option value="all">All terms</option>
+                </select>
+              </label>
+              <label
+                >Match style
+                <select id="matchType">
+                  <option value="contains">Contains</option>
+                  <option value="exact">Exact field</option>
+                  <option value="startsWith">Starts with</option>
+                  <option value="endsWith">Ends with</option>
+                  <option value="wildcard">Wildcard (* and ?)</option>
+                </select>
+              </label>
+            </div>
+            <fieldset>
+              <legend>Look in</legend>
+              <div id="fields" class="checks">
+                <label
+                  ><input
+                    type="checkbox"
+                    value="subject"
+                    checked
+                  />Subject</label
+                >
+                <label
+                  ><input type="checkbox" value="body" checked />Body</label
+                >
+                <label
+                  ><input type="checkbox" value="sender" checked />Sender</label
+                >
+                <label
+                  ><input
+                    type="checkbox"
+                    value="recipients"
+                    checked
+                  />Recipients</label
+                >
+                <label
+                  ><input type="checkbox" value="attachmentNames" checked />File
+                  names</label
+                >
+                <label
+                  ><input type="checkbox" value="headers" />Visible
+                  headers</label
+                >
+                <label><input type="checkbox" value="html" />Raw HTML</label>
+              </div>
+            </fieldset>
+            <div class="checks vertical">
+              <label
+                ><input id="wholeWord" type="checkbox" />Whole words only</label
+              >
+              <label
+                ><input
+                  id="caseSensitive"
+                  type="checkbox"
+                />Case-sensitive</label
+              >
+            </div>
+            <div class="two">
+              <label
+                >Save
+                <select id="threadMode">
+                  <option value="whole-thread">The whole conversation</option>
+                  <option value="matching-messages">
+                    Only matching messages
+                  </option>
+                </select>
+              </label>
+              <label
+                >All terms may match
+                <select id="ruleScope">
+                  <option value="single-message">Within one message</option>
+                  <option value="thread">Across the conversation</option>
+                </select>
+              </label>
+            </div>
 
-          <h3>Files</h3>
-          <div class="two">
-            <label>File name excludes<input id="filenameExclude" placeholder="draft, logo"></label>
-            <label>Other extensions<input id="customExtensions" placeholder="dwg, psd"></label>
-          </div>
-          <div class="two">
-            <label>Minimum size (MB)<input id="minMb" type="number" min="0" step="0.1"></label>
-            <label>Maximum size (MB)<input id="maxMb" type="number" min="0" step="0.1"></label>
-          </div>
-          <label class="check"><input id="excludeClutter" type="checkbox" checked>Leave small logos and icons unticked in review</label>
-          <label>Download folder<input id="rootFolder" value="InboxFoundry" maxlength="40"></label>
-          <label>Folder for each conversation<input id="folderTemplate" value="{index} - {subject}"><span class="micro">Available: {index}, {subject}, {senderDomain}, {date}</span></label>
+            <h3>Files</h3>
+            <div class="two">
+              <label
+                >File name excludes<input
+                  id="filenameExclude"
+                  placeholder="draft, logo"
+              /></label>
+              <label
+                >Other extensions<input
+                  id="customExtensions"
+                  placeholder="dwg, psd"
+              /></label>
+            </div>
+            <div class="two">
+              <label
+                >Minimum size (MB)<input
+                  id="minMb"
+                  type="number"
+                  min="0"
+                  step="0.1"
+              /></label>
+              <label
+                >Maximum size (MB)<input
+                  id="maxMb"
+                  type="number"
+                  min="0"
+                  step="0.1"
+              /></label>
+            </div>
+            <label class="check"
+              ><input id="excludeClutter" type="checkbox" checked />Leave small
+              logos and icons unticked in review</label
+            >
+            <label
+              >Download folder<input
+                id="rootFolder"
+                value="InboxFoundry"
+                maxlength="40"
+            /></label>
+            <label
+              >Folder for each conversation<input
+                id="folderTemplate"
+                value="{index} - {subject}"
+              /><span class="micro"
+                >Available: {index}, {subject}, {senderDomain}, {date}</span
+              ></label
+            >
 
-          <h3>Privacy of saved emails</h3>
-          <label>What to keep
-            <select id="contentMode"><option value="full">Full messages</option><option value="metadata">Only sender, date, and subject details</option></select>
-          </label>
-          <div class="checks vertical">
-            <label><input id="includeRawHtml" type="checkbox" checked>Include message HTML</label>
-            <label><input id="includeGmailUrls" type="checkbox" checked>Include Gmail links</label>
-            <label><input id="includeInternalIds" type="checkbox" checked>Include Gmail IDs</label>
-            <label><input id="redactAddresses" type="checkbox">Hide email addresses (best effort; check before sharing)</label>
-          </div>
+            <h3>Privacy of saved emails</h3>
+            <label
+              >What to keep
+              <select id="contentMode">
+                <option value="full">Full messages</option>
+                <option value="metadata">
+                  Only sender, date, and subject details
+                </option>
+              </select>
+            </label>
+            <div class="checks vertical">
+              <label
+                ><input id="includeRawHtml" type="checkbox" checked />Include
+                message HTML</label
+              >
+              <label
+                ><input id="includeGmailUrls" type="checkbox" checked />Include
+                Gmail links</label
+              >
+              <label
+                ><input
+                  id="includeInternalIds"
+                  type="checkbox"
+                  checked
+                />Include Gmail IDs</label
+              >
+              <label
+                ><input id="redactAddresses" type="checkbox" />Hide email
+                addresses (best effort; check before sharing)</label
+              >
+            </div>
 
-          <h3>Pace and safety</h3>
-          <label>Speed
-            <select id="pacingMs"><option value="100">Fast</option><option value="300" selected>Normal</option><option value="1000">Gentle</option><option value="2000">Very gentle</option></select>
-          </label>
-          <div class="two">
-            <label>Stop after matching<input id="maxThreads" type="number" min="1" value="1000"></label>
-            <label>Stop after opening<input id="maxInspected" type="number" min="1" value="5000"></label>
-          </div>
-          <p class="micro">A stop leaves the batch marked partial. Raise the number and resume to continue.</p>
+            <h3>Pace and safety</h3>
+            <label
+              >Speed
+              <select id="pacingMs">
+                <option value="100">Fast</option>
+                <option value="300" selected>Normal</option>
+                <option value="1000">Gentle</option>
+                <option value="2000">Very gentle</option>
+              </select>
+            </label>
+            <div class="two">
+              <label
+                >Stop after matching<input
+                  id="maxThreads"
+                  type="number"
+                  min="1"
+                  value="1000"
+              /></label>
+              <label
+                >Stop after opening<input
+                  id="maxInspected"
+                  type="number"
+                  min="1"
+                  value="5000"
+              /></label>
+            </div>
+            <p class="micro">
+              A stop leaves the batch marked partial. Raise the number and
+              resume to continue.
+            </p>
 
-          <h3>Saved searches</h3>
-          <div class="preset-row"><input id="presetName" aria-label="Name for this search" placeholder="Name this search"><button id="savePreset" type="button" class="quiet">Save</button></div>
+            <h3>Saved searches</h3>
+            <div class="preset-row">
+              <input
+                id="presetName"
+                aria-label="Name for this search"
+                placeholder="Name this search"
+              /><button id="savePreset" type="button" class="quiet">
+                Save
+              </button>
+            </div>
+            <div class="preset-row">
+              <select id="presets" aria-label="Saved searches">
+                <option value="">Choose a saved search…</option>
+              </select>
+              <span class="row"
+                ><button id="loadPreset" type="button" class="quiet">
+                  Load</button
+                ><button id="deletePreset" type="button" class="danger">
+                  Delete
+                </button></span
+              >
+            </div>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button id="start" type="button">Find matching mail</button>
+          <button id="stop" type="button" class="warn" disabled>
+            Stop safely
+          </button>
+          <button id="resume" type="button" class="quiet" disabled>
+            Resume
+          </button>
+          <button id="preview" type="button" class="quiet">
+            Test on open conversation
+          </button>
+        </div>
+        <p class="micro">
+          Finding downloads nothing. You choose what to save in the next step.
+        </p>
+        <div id="previewResult" class="preview" hidden></div>
+      </section>
+
+      <section class="card" id="reviewSection" hidden>
+        <div class="review-head">
+          <div>
+            <h2 id="reviewTitle">Review</h2>
+            <p id="reviewSummary" class="micro"></p>
+          </div>
+          <button id="openFullTab" type="button" class="quiet">
+            Open in a full tab
+          </button>
+        </div>
+        <p class="micro">
+          Everything is ticked and will be saved. Untick only what you don't
+          want.
+        </p>
+
+        <div class="review-columns">
+          <section id="threadsPanel" aria-labelledby="threadsHeading">
+            <h3 id="threadsHeading" class="list-title">
+              Conversations <span id="threadsCount" aria-live="polite"></span>
+            </h3>
+            <div class="list-tools">
+              <input
+                id="threadSearch"
+                type="search"
+                aria-label="Search conversations"
+                placeholder="Search subject, sender, or text"
+              />
+              <div class="two">
+                <select id="threadFilter" aria-label="Show which conversations">
+                  <option value="all">All</option>
+                  <option value="selected">Selected</option>
+                  <option value="omitted">Not selected</option>
+                  <option value="files">With files</option>
+                  <option value="nofiles">Without files</option>
+                  <option value="unread">Were unread</option>
+                  <option value="check">May be incomplete</option>
+                </select>
+                <select id="threadSort" aria-label="Sort conversations">
+                  <option value="">Gmail's order</option>
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="sender">By sender</option>
+                  <option value="subject">By subject</option>
+                </select>
+              </div>
+              <div class="row wrap">
+                <button id="tickThreads" type="button" class="quiet">
+                  Tick all
+                </button>
+                <button id="untickThreads" type="button" class="quiet">
+                  Untick all
+                </button>
+                <button id="undoThreads" type="button" class="quiet" hidden>
+                  Undo
+                </button>
+                <button
+                  id="omittedThreads"
+                  type="button"
+                  class="link"
+                  hidden
+                ></button>
+              </div>
+            </div>
+            <div
+              id="threadList"
+              class="file-list"
+              role="group"
+              aria-labelledby="threadsHeading"
+            ></div>
+          </section>
+
+          <section id="filesPanel" aria-labelledby="filesHeading">
+            <h3 id="filesHeading" class="list-title">
+              Files <span id="filesCount" aria-live="polite"></span>
+            </h3>
+            <div class="list-tools">
+              <input
+                id="fileSearch"
+                type="search"
+                aria-label="Search files"
+                placeholder="Search file name, type, or subject"
+              />
+              <div class="two">
+                <select id="fileFilter" aria-label="Show which files">
+                  <option value="all">All</option>
+                  <option value="selected">Selected</option>
+                  <option value="omitted">Not selected</option>
+                  <option value="pdf">PDFs</option>
+                  <option value="image">Images</option>
+                  <option value="office">Documents and spreadsheets</option>
+                  <option value="problem">Problems</option>
+                </select>
+                <select id="fileSort" aria-label="Sort files">
+                  <option value="">Gmail's order</option>
+                  <option value="name">By name</option>
+                  <option value="largest">Largest first</option>
+                  <option value="smallest">Smallest first</option>
+                </select>
+              </div>
+              <div class="row wrap">
+                <button id="tickFiles" type="button" class="quiet">
+                  Tick all
+                </button>
+                <button id="untickFiles" type="button" class="quiet">
+                  Untick all
+                </button>
+                <button id="deselectDuplicates" type="button" class="quiet">
+                  Untick likely duplicates
+                </button>
+                <button id="undoFiles" type="button" class="quiet" hidden>
+                  Undo
+                </button>
+                <button
+                  id="omittedFiles"
+                  type="button"
+                  class="link"
+                  hidden
+                ></button>
+              </div>
+            </div>
+            <div
+              id="fileList"
+              class="file-list"
+              role="group"
+              aria-labelledby="filesHeading"
+            ></div>
+          </section>
+        </div>
+        <p id="keyboardHelp" class="micro">
+          Tip: Shift-click ticks a range. On the keyboard, ↑ and ↓ move, Space
+          ticks, Shift+Space ticks a range, and Ctrl+A ticks everything shown.
+        </p>
+
+        <details id="failedPanel" hidden>
+          <summary>
+            Unreadable conversations <span id="failedCount"></span>
+          </summary>
+          <div id="failedList" class="file-list"></div>
+          <p class="micro">
+            Resume tries these again, up to three times in total.
+          </p>
+        </details>
+
+        <details id="saveFormats">
+          <summary>
+            Save options <span id="saveSummary">One ZIP with everything</span>
+          </summary>
+          <div class="form">
+            <fieldset>
+              <legend>How to save</legend>
+              <div class="checks vertical">
+                <label
+                  ><input type="radio" name="saveMode" value="zip" checked />One
+                  ZIP file with everything (recommended)</label
+                >
+                <label
+                  ><input
+                    type="radio"
+                    name="saveMode"
+                    value="separate"
+                  />Separate files, with attachments in folders</label
+                >
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Email formats to include</legend>
+              <div id="formats" class="checks vertical">
+                <label
+                  ><input type="checkbox" value="html" checked />Readable page
+                  (HTML; print it to save as PDF)</label
+                >
+                <label
+                  ><input type="checkbox" value="csv" checked />Spreadsheet
+                  (CSV)</label
+                >
+                <label
+                  ><input type="checkbox" value="json" checked />Complete data
+                  (JSON)</label
+                >
+                <label
+                  ><input type="checkbox" value="mbox" checked />Mailbox for
+                  mail programs (MBOX, rebuilt from the page)</label
+                >
+                <label
+                  ><input type="checkbox" value="emlzip" />One file per email
+                  (EML, rebuilt from the page)</label
+                >
+                <label
+                  ><input type="checkbox" value="manifest" checked />List of
+                  files (CSV; always in the ZIP)</label
+                >
+              </div>
+            </fieldset>
+            <label class="check"
+              ><input id="encryptExport" type="checkbox" />Encrypt with a
+              passphrase</label
+            >
+            <div id="encryptFields" class="form" hidden>
+              <label
+                >Passphrase (at least 10 characters)<input
+                  id="encryptionPassphrase"
+                  type="password"
+                  autocomplete="new-password"
+              /></label>
+              <p class="micro">
+                With one ZIP, your attachments are encrypted too. Captured mail
+                stays readable in this browser until you delete the batch. A
+                lost passphrase cannot be recovered.
+              </p>
+            </div>
+            <button id="retryFailed" type="button" class="quiet" disabled>
+              Retry failed files
+            </button>
+            <button id="deleteBatch" type="button" class="danger">
+              Delete this batch from the browser
+            </button>
+            <p class="micro">Deleting keeps files you already saved to disk.</p>
+          </div>
+        </details>
+
+        <div class="save-bar">
+          <p id="saveLine" aria-live="polite"></p>
+          <button id="save" type="button">Save</button>
+        </div>
+      </section>
+
+      <details class="card" id="toolsSection">
+        <summary>Batches, data and help</summary>
+        <div class="form">
+          <h3>Earlier batches</h3>
           <div class="preset-row">
-            <select id="presets" aria-label="Saved searches"><option value="">Choose a saved search…</option></select>
-            <span class="row"><button id="loadPreset" type="button" class="quiet">Load</button><button id="deletePreset" type="button" class="danger">Delete</button></span>
+            <select id="jobs" aria-label="Earlier batches">
+              <option value="">Choose a batch…</option>
+            </select>
+            <button id="openBatch" type="button" class="quiet">Open</button>
           </div>
+          <p id="storageUsage" class="micro"></p>
+          <div class="row wrap">
+            <button id="clearJobs" type="button" class="danger">
+              Delete all batches
+            </button>
+            <button id="forgetHistory" type="button" class="danger">
+              Forget what was already saved
+            </button>
+          </div>
+
+          <h3>Check Gmail compatibility</h3>
+          <p class="micro">
+            Read-only. Run it once on a Gmail list and once with a conversation
+            open. It reports only counts, never mail content, so the result is
+            safe to share in a bug report.
+          </p>
+          <div class="row wrap">
+            <button id="checkCompat" type="button" class="quiet">
+              Run check
+            </button>
+            <button id="copyDiagnostics" type="button" class="quiet">
+              Copy diagnostics
+            </button>
+          </div>
+          <pre id="compatReport" class="report" hidden></pre>
+
+          <h3>Decrypt an InboxFoundry file</h3>
+          <label
+            >Passphrase<input
+              id="decryptPassphrase"
+              type="password"
+              autocomplete="off"
+          /></label>
+          <label
+            >Encrypted file<input id="decryptFile" type="file" accept=".ifenc"
+          /></label>
         </div>
       </details>
 
-      <div class="actions">
-        <button id="start" type="button">Find matching mail</button>
-        <button id="stop" type="button" class="warn" disabled>Stop safely</button>
-        <button id="resume" type="button" class="quiet" disabled>Resume</button>
-        <button id="preview" type="button" class="quiet">Test on open conversation</button>
-      </div>
-      <p class="micro">Finding downloads nothing. You choose what to save in the next step.</p>
-      <div id="previewResult" class="preview" hidden></div>
-    </section>
+      <footer>
+        Not affiliated with Google. Your mail stays in this browser and in the
+        files you save.
+      </footer>
+    </main>
 
-    <section class="card" id="reviewSection" hidden>
-      <span class="eyebrow">Step 2 · Review</span>
-      <h2 id="reviewTitle">Review</h2>
-      <p id="reviewSummary" class="micro"></p>
-
-      <details id="threadsPanel" open>
-        <summary>Conversations <span id="threadsCount"></span></summary>
-        <div id="threadList" class="file-list" aria-label="Matched conversations"></div>
-        <button id="threadsMore" type="button" class="quiet full" hidden>Show more</button>
-      </details>
-
-      <details id="filesPanel" open>
-        <summary>Files <span id="filesCount"></span></summary>
-        <div class="row wrap">
-          <button id="selectAllFiles" type="button" class="quiet">Tick all</button>
-          <button id="selectNoFiles" type="button" class="quiet">Untick all</button>
-          <button id="deselectDuplicates" type="button" class="quiet">Untick likely duplicates</button>
-        </div>
-        <div id="fileList" class="file-list" aria-label="Discovered attachments"></div>
-        <button id="filesMore" type="button" class="quiet full" hidden>Show more</button>
-      </details>
-
-      <details id="failedPanel" hidden>
-        <summary>Unreadable conversations <span id="failedCount"></span></summary>
-        <div id="failedList" class="file-list"></div>
-        <p class="micro">Resume tries these again, up to three times in total.</p>
-      </details>
-
-      <span class="eyebrow step">Step 3 · Save</span>
-      <fieldset><legend>Save emails as</legend><div id="formats" class="checks vertical">
-        <label><input type="checkbox" value="archive" checked>Complete archive ZIP (JSON, spreadsheet, readable page, file list)</label>
-        <label><input type="checkbox" value="html">Readable page (HTML; print it to save as PDF)</label>
-        <label><input type="checkbox" value="csv">Spreadsheet (CSV)</label>
-        <label><input type="checkbox" value="json">Data (JSON)</label>
-        <label><input type="checkbox" value="mbox">Mailbox file (MBOX, rebuilt from the page)</label>
-        <label><input type="checkbox" value="emlzip">One file per email (EML in a ZIP, rebuilt from the page)</label>
-        <label><input type="checkbox" value="manifest">List of files (CSV)</label>
-      </div></fieldset>
-      <label class="check"><input id="encryptExport" type="checkbox">Encrypt these exports with a passphrase</label>
-      <div id="encryptFields" class="form" hidden>
-        <label>Passphrase (at least 10 characters)<input id="encryptionPassphrase" type="password" autocomplete="new-password"></label>
-        <p class="micro">Only one encrypted file is written and no plain copy. Downloaded attachments are not encrypted, and captured mail stays readable in this browser until you delete the batch. A lost passphrase cannot be recovered.</p>
-      </div>
-      <div class="actions">
-        <button id="save" type="button">Save selected</button>
-        <button id="retryFailed" type="button" class="quiet" disabled>Retry failed files</button>
-      </div>
-      <button id="deleteBatch" type="button" class="danger full">Delete this batch from the browser</button>
-      <p class="micro">Deleting keeps files you already saved to disk.</p>
-    </section>
-
-    <details class="card" id="toolsSection">
-      <summary>Batches, data and help</summary>
-      <div class="form">
-        <h3>Earlier batches</h3>
-        <div class="preset-row">
-          <select id="jobs" aria-label="Earlier batches"><option value="">Choose a batch…</option></select>
-          <button id="openBatch" type="button" class="quiet">Open</button>
-        </div>
-        <p id="storageUsage" class="micro"></p>
-        <div class="row wrap">
-          <button id="clearJobs" type="button" class="danger">Delete all batches</button>
-          <button id="forgetHistory" type="button" class="danger">Forget what was already saved</button>
-        </div>
-
-        <h3>Check Gmail compatibility</h3>
-        <p class="micro">Read-only. Run it once on a Gmail list and once with a conversation open. It reports only counts, never mail content, so the result is safe to share in a bug report.</p>
-        <div class="row wrap">
-          <button id="checkCompat" type="button" class="quiet">Run check</button>
-          <button id="copyDiagnostics" type="button" class="quiet">Copy diagnostics</button>
-        </div>
-        <pre id="compatReport" class="report" hidden></pre>
-
-        <h3>Decrypt an InboxFoundry file</h3>
-        <label>Passphrase<input id="decryptPassphrase" type="password" autocomplete="off"></label>
-        <label>Encrypted file<input id="decryptFile" type="file" accept=".ifenc"></label>
-      </div>
-    </details>
-
-    <footer>Not affiliated with Google. Your mail stays in this browser and in the files you save.</footer>
-  </main>
-
-  <script src="lib/product-schema.js"></script>
-  <script src="lib/job-machine.js"></script>
-  <script src="lib/path-safety.js"></script>
-  <script src="lib/gmail-query.js"></script>
-  <script src="lib/attachment-analysis.js"></script>
-  <script src="lib/job-store.js"></script>
-  <script src="lib/sha256.js"></script>
-  <script src="lib/export-engine.js"></script>
-  <script src="lib/exporter.js"></script>
-  <script src="sidepanel.js"></script>
-</body>
+    <script src="lib/product-schema.js"></script>
+    <script src="lib/job-machine.js"></script>
+    <script src="lib/path-safety.js"></script>
+    <script src="lib/gmail-query.js"></script>
+    <script src="lib/attachment-analysis.js"></script>
+    <script src="lib/gmail-adapter.js"></script>
+    <script src="lib/review-list.js"></script>
+    <script src="lib/job-store.js"></script>
+    <script src="lib/sha256.js"></script>
+    <script src="lib/export-engine.js"></script>
+    <script src="lib/exporter.js"></script>
+    <script src="sidepanel.js"></script>
+  </body>
 </html>

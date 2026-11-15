@@ -26,10 +26,11 @@ npm run test:e2e  # real extension, real browser, Gmail-shaped page
 
 Use a dedicated account with synthetic mail. Record browser version, Gmail language, date, and pass or fail. Don't write "all passed" for cases you didn't run.
 
-**Start here.** Run **Check Gmail compatibility** on a list and on an open conversation with attachments. Expect `rowsWithGmailId` to equal `rowsVisible`, `olderControl` to be `label` or `position`, `messagesNotExpanded` to be 0, `datesUnknown` to be 0, and attachments to have direct URLs.
+**Start here.** Run **Check Gmail compatibility** on a list and on an open conversation with attachments. Expect `rowsWithGmailId` to equal `rowsVisible`, `olderControl` to be `label` or `position`, `messagesNotExpanded` to be 0, `datesUnknown` to be 0, attachments to have direct URLs, and `attachmentFetch` to start with `ok`. If it doesn't, files can't go in the ZIP and are saved separately instead.
 
 - [ ] Search by sender, date, and file type; the Gmail search shown is the one that runs.
 - [ ] More than one page of results: every conversation captured, once, with no freeze.
+- [ ] Save ZIP produces one download with real, openable attachments.
 - [ ] Rows in the panel match what's in Gmail, with the same subject and dates.
 - [ ] Long conversation with collapsed messages and trimmed content: all messages captured.
 - [ ] Newsletter with "Download" links and an app-store badge: nothing opens, nothing listed as a file.

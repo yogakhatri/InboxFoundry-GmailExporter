@@ -5,7 +5,11 @@ labels: [enhancement]
 body:
   - type: textarea
     id: problem
-    attributes: { label: User problem, description: Describe the workflow problem without mailbox data. }
+    attributes:
+      {
+        label: User problem,
+        description: Describe the workflow problem without mailbox data.,
+      }
     validations: { required: true }
   - type: textarea
     id: outcome
@@ -18,5 +22,14 @@ body:
     id: scope
     attributes:
       label: Area
-      options: [Scope and filters, Attachments, Export formats, Reliability, Presets and workflows, Destination or API, Documentation]
+      options:
+        [
+          Scope and filters,
+          Attachments,
+          Export formats,
+          Reliability,
+          Presets and workflows,
+          Destination or API,
+          Documentation,
+        ]
     validations: { required: true }

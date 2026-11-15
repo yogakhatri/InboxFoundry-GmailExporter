@@ -27,16 +27,17 @@ Load the folder at `chrome://extensions` with **Load unpacked**. After a change,
 
 ## Where things live
 
-| Path | Purpose |
-| --- | --- |
-| `sidepanel.*` | The only interface. Reads storage directly |
-| `content.js` | Scan and download engine, injected into Gmail on demand |
-| `background.js` | Storage access for `content.js`, and Chrome downloads |
-| `lib/gmail-adapter.js` | Everything that knows about Gmail's page |
-| `lib/gmail-date.js` | Reading Gmail's dates in any language |
-| `lib/filter-engine.js` | Rules that decide what matches |
-| `lib/export-engine.js`, `lib/exporter.js` | File formats, ZIP, encryption, export orchestration |
-| `lib/job-store.js`, `lib/job-machine.js` | Durable storage and job lifecycle |
+| Path                                      | Purpose                                                 |
+| ----------------------------------------- | ------------------------------------------------------- |
+| `sidepanel.*`                             | The only interface. Reads storage directly              |
+| `content.js`                              | Scan and download engine, injected into Gmail on demand |
+| `background.js`                           | Storage access for `content.js`, and Chrome downloads   |
+| `lib/review-list.js`                      | The searchable, keyboard-friendly selection lists       |
+| `lib/gmail-adapter.js`                    | Everything that knows about Gmail's page                |
+| `lib/gmail-date.js`                       | Reading Gmail's dates in any language                   |
+| `lib/filter-engine.js`                    | Rules that decide what matches                          |
+| `lib/export-engine.js`, `lib/exporter.js` | File formats, ZIP, encryption, export orchestration     |
+| `lib/job-store.js`, `lib/job-machine.js`  | Durable storage and job lifecycle                       |
 
 ## Principles
 

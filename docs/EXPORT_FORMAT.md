@@ -4,17 +4,17 @@
 
 ## Top-level JSON fields
 
-| Field | Meaning |
-| --- | --- |
-| `formatVersion` | Output contract version |
-| `generator` | Product and version |
-| `job` | Batch name, status, timestamps, `isPartial`, `partialReasons`, `partialExplanations` |
-| `exportedAt` | When this file was written |
-| `source` | Scope, and starting Gmail URL unless hidden |
-| `config` | Rules used. Search terms are replaced when addresses are hidden |
-| `totals` | `inspected`, `matched`, `rejected`, `unchanged`, `failed`, `incomplete`, `repeatedViews`, `messages`, `unread`, `matchedThreads`, `excludedInReview` |
-| `threads` | Conversation records |
-| `integrity` | SHA-256 per record and across all records. Detects accidental corruption only |
+| Field           | Meaning                                                                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formatVersion` | Output contract version                                                                                                                              |
+| `generator`     | Product and version                                                                                                                                  |
+| `job`           | Batch name, status, timestamps, `isPartial`, `partialReasons`, `partialExplanations`                                                                 |
+| `exportedAt`    | When this file was written                                                                                                                           |
+| `source`        | Scope, and starting Gmail URL unless hidden                                                                                                          |
+| `config`        | Rules used. Search terms are replaced when addresses are hidden                                                                                      |
+| `totals`        | `inspected`, `matched`, `rejected`, `unchanged`, `failed`, `incomplete`, `repeatedViews`, `messages`, `unread`, `matchedThreads`, `excludedInReview` |
+| `threads`       | Conversation records                                                                                                                                 |
+| `integrity`     | SHA-256 per record and across all records. Detects accidental corruption only                                                                        |
 
 **Always check `job.isPartial`.** It's true if the scan was stopped, hit a limit, couldn't confirm the last page, or couldn't fully read some conversations. Reasons include `stopped`, `limit-matched`, `limit-inspected`, `pagination-end-unconfirmed`, `threads-failed`, `threads-incomplete`, `rows-opened-same-conversation`, and `no-rows-found`.
 
@@ -28,17 +28,24 @@ Each message has `index`, `messageId` (optional), `from`, `fromName` (optional),
 
 `bodyHtmlRaw` is untrusted content. Don't render it without sanitizing.
 
+## The ZIP (default save)
+
+`<batch name>.zip` holds `emails.html`, `emails.csv`, `emails.json`, `emails.mbox`, an optional `eml/` folder, `attachments.csv`, `attachments/<conversation folder>/Message-NNN/<file>`, `README.txt`, and `CHECKSUMS.sha256`. Formats can be turned off under Save options; the file list, read-me, and checksums are always included.
+
+- Text is compressed with Deflate. Files that are already compressed, such as PDF, images, and Office documents, are stored as they are. Names are UTF-8.
+- A batch stops growing a ZIP at 2 GB or 60,000 entries and continues in `<batch name> part N.zip`, each with its own checksums. Links in `emails.html` reach only files in the same part.
+- A file that can't be fetched goes to the Downloads folder separately. Its row in `attachments.csv` explains why.
+
 ## Other formats
 
 - **CSV:** one row per message, UTF-8 with a BOM, with formula-like cells neutralized.
-- **Attachment list CSV:** every file found, whether it was selected, its final state, saved path, and why it was left out. States: `discovered`, `skipped`, `unavailable`, `pending`, `in_progress`, `complete`, `interrupted`, `failed`, `erased`, plus `google-drive-link`.
+- **Attachment list CSV:** every file found, whether it was selected, its final state, saved path (inside the ZIP, or on disk), and why it was left out. States: `discovered`, `skipped`, `unavailable`, `pending`, `in_progress`, `complete`, `interrupted`, `failed`, `erased`, plus `google-drive-link`.
 - **HTML:** escaped text with search and a print button. Printing is the way to get a PDF, and it handles every language. Captured HTML is never injected.
-- **EML ZIP and MBOX:** marked `X-InboxFoundry-Reconstructed: true`, with stable unique Message-IDs and `In-Reply-To`/`References` within a conversation. If no date could be read, the export time is used and `X-InboxFoundry-Date-Estimated: true` is set. Attachment names are listed in a header, and the files stay in their folders.
-- **Archive ZIP:** `emails.json`, `emails.csv`, `attachments.csv`, `emails.html`, `README.txt`, and `CHECKSUMS.sha256`. Limited to 4 GB and 65,535 entries; you'll get a clear error beyond that.
+- **EML ZIP and MBOX:** marked `X-InboxFoundry-Reconstructed: true`, with stable unique Message-IDs and `In-Reply-To`/`References` within a conversation. If no date could be read, the export time is used and `X-InboxFoundry-Date-Estimated: true` is set. Attachment names are listed in a header, and the files stay outside the message.
 
 ## Encrypted files (`.ifenc`)
 
-Encryption bundles the chosen formats into a ZIP, then encrypts it. The file is:
+Each ZIP is encrypted as a whole, as `<name>.zip.ifenc`. With separate files, the chosen formats are first bundled into a ZIP named `export.ifenc`. The file is:
 
 1. The line `INBOXFOUNDRY-ENC2`.
 2. A one-line JSON header: `cipher`, `kdf`, `iterations`, `salt` (hex), `noncePrefix` (hex), `chunkSize`, `contentName`.

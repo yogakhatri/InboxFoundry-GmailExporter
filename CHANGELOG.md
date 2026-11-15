@@ -23,6 +23,8 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 
 ### Changed
 
+- One ZIP by default holds the emails in every format and the selected attachments, with links from the readable page to each file. A file that can't be added is saved separately and listed.
+- Review was rebuilt so nothing is missed: everything starts ticked, with search, filters, sorting, bulk ticks, a not-selected view, Shift-click ranges, Undo, full keyboard control, a live Save bar, and a full-tab view.
 - Nothing downloads until after review, where each conversation and file can be unticked.
 - Reading state changes are disclosed before first use and counted afterwards.
 - The Gmail script is injected only on demand, and the side panel is the only interface.

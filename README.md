@@ -11,28 +11,36 @@ Find exactly the Gmail conversations and attachments you need and save them to y
 ## What it does
 
 1. **Search.** Choose attachments, emails, or both. Fill in sender, dates, words, or file type, and InboxFoundry runs that search in your open Gmail tab.
-2. **Review.** It opens each result and lists the conversations and files it found. Nothing downloads yet. Untick anything you don't want.
-3. **Save.** Attachments go into tidy folders, and emails into the formats you pick:
+2. **Review.** It opens each result and lists the conversations and files it found. Nothing downloads yet. Everything starts ticked, so you only untick what you don't want.
+3. **Save.** Press **Save ZIP** to get everything in one file:
 
 ```text
-Downloads/InboxFoundry/Batch 001 2026-08-29/
-├── archive.zip
-└── 00001 - Invoice for August/
-    └── Message-001/invoice.pdf
+Downloads/InboxFoundry/Batch 001 2026-08-29.zip
+├── emails.html       read and search; links open each attachment; print to save as PDF
+├── emails.csv        a spreadsheet, one row per message
+├── emails.json       the most complete record, for scripts and analysis
+├── emails.mbox       for mail programs (rebuilt from the page; see the limits below)
+├── attachments.csv   every file found and what happened to it
+├── attachments/00001 - Invoice for August/Message-001/invoice.pdf
+├── README.txt
+└── CHECKSUMS.sha256
 ```
 
-| Format | Good for |
-| --- | --- |
-| Complete archive ZIP | One file with JSON, a spreadsheet, a readable page, a file list, and checksums |
-| Readable page (HTML) | Reading and searching, or printing to save as PDF in any language |
-| Spreadsheet (CSV) | One row per message |
-| Data (JSON) | The most complete record, for scripts and analysis |
-| MBOX, or EML in a ZIP | Opening in a mail program. These are rebuilt from the page, so read [the limits](#known-limits) |
-| List of files (CSV) | What was found, what was saved, and what wasn't |
+ZIP opens natively on Windows, macOS, and Linux, and keeps the folders. Text is compressed. A batch over 2 GB becomes numbered parts. If a file can't be fetched for the ZIP, it's saved separately and listed, rather than lost. **Save options** lets you choose formats, add one EML per email, save separate files instead, or encrypt the ZIP with a passphrase, attachments included.
 
-Tick **Encrypt** to write a single passphrase-protected file instead, with no plain copy of the exports.
+### Choosing what to save
 
-**Is this the right tool?** InboxFoundry is for a *specific subset* of your mail. For a whole-mailbox backup, use [Google Takeout](https://takeout.google.com) or [Got Your Back](https://github.com/GAM-team/got-your-back).
+The review lists are built so nothing slips by:
+
+- Search by subject, sender, or message text, then **Tick** or **Untick all shown**.
+- Filter to files only, unread, may be incomplete, PDFs, and more. Sort by date, sender, subject, name, or size.
+- **Show N not selected** lists exactly what you've left out.
+- Shift-click ticks a range, and **Undo** reverses the last change.
+- The Save bar always says exactly how many conversations and files will be saved.
+- **Open in a full tab** gives you more room.
+- Keyboard: ↑ and ↓ move, Home and End jump, Space ticks, Shift+Space ticks a range, Ctrl or Cmd+A ticks everything shown.
+
+**Is this the right tool?** InboxFoundry is for a _specific subset_ of your mail. For a whole-mailbox backup, use [Google Takeout](https://takeout.google.com) or [Got Your Back](https://github.com/GAM-team/got-your-back).
 
 ## Install from source
 
@@ -46,6 +54,7 @@ Requires Chrome, Edge, Brave, or another Chromium browser, version 116 or newer.
 ## Good to know
 
 - **Opening a conversation marks it as read.** InboxFoundry reads mail by opening it in the page, so this can't be avoided. It tells you how many were unread, and marks them in the review list. Narrow your search to open fewer conversations.
+- **Keep the side panel open while saving.** The ZIP is assembled there.
 - **Keep the Gmail tab open.** It's safest to leave the tab visible. A background tab keeps working but may be slower.
 - **Stop is safe.** Stop finishes the current conversation. Everything captured is kept, can be saved, and can be resumed. Reloading Gmail, closing the tab, and restarting the browser don't lose completed work either.
 - **It never hides a gap.** If a conversation can't be read, a limit is reached, or the last page can't be confirmed, the batch is marked **partial** on screen and in every export, with the reason.
@@ -58,11 +67,12 @@ Gmail changes its page without notice, and this extension depends on it. Under *
 
 ## Known limits
 
+- Fetching attachments for the ZIP has only been tested on the test page, not live Gmail. The compatibility check tests this and reports `attachmentFetch`.
 - Reads the Gmail web page. A Gmail redesign can break it until the selectors in [`lib/gmail-adapter.js`](lib/gmail-adapter.js) are updated.
-- EML and MBOX files are rebuilt from the page, not Google's original messages. They have no original transport headers, To and Cc are merged, and attachments stay in their folders rather than inside each message.
+- EML and MBOX files are rebuilt from the page, not Google's original messages. They have no original transport headers, To and Cc are merged, and attachments stay in the ZIP's `attachments` folder rather than inside each message.
 - Checksums detect accidental corruption. They aren't proof of authenticity, and these exports aren't forensic evidence.
 - Google Drive links and files Gmail offers no download for are listed but not downloaded. Images embedded inside a message body aren't saved as files.
-- Encryption covers the export files only. Downloaded attachments aren't encrypted, and captured mail stays readable in the browser until you delete the batch.
+- Encryption covers the saved ZIP, including its attachments. Files saved separately aren't encrypted, and captured mail stays readable in the browser until you delete the batch.
 - The interface is in English. It's built to work with Gmail in other languages, but hasn't yet been confirmed on live Gmail in any language.
 
 ## Troubleshooting

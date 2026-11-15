@@ -2,11 +2,17 @@
 // Gmail's markup and is deliberately awkward: buttons ignore bare clicks, old conversation views stay in
 // the page but hidden, and thread IDs sit on an inner element. It is not Gmail. See docs/TESTING.md.
 
-export const mkThread = (id, extra = {}) => ({ id, subject: `Thread ${id}`, sender: `sender-${id}@example.test`, senderName: `Sender ${id}`, ...extra });
+export const mkThread = (id, extra = {}) => ({
+  id,
+  subject: `Thread ${id}`,
+  sender: `sender-${id}@example.test`,
+  senderName: `Sender ${id}`,
+  ...extra,
+});
 
 export function fixtureHtml(options) {
-  const data = JSON.stringify(options).replace(/</g, '\\u003c');
-  return `<!doctype html><html lang="${options.lang || 'en'}"><head><meta charset="utf-8"><title>Inbox (3) - owner@example.test - Gmail</title>
+  const data = JSON.stringify(options).replace(/</g, "\\u003c");
+  return `<!doctype html><html lang="${options.lang || "en"}"><head><meta charset="utf-8"><title>Inbox (3) - owner@example.test - Gmail</title>
 <style>body{font:14px system-ui;margin:0}td{padding:6px}#views>div{padding:8px}.hidden{display:none}</style></head>
 <body><div role="main"><div id="toolbar"></div><div id="list"></div><div id="views"></div></div><script>
 const O = ${data};

@@ -20,7 +20,8 @@ body:
     validations: { required: true }
   - type: textarea
     id: conversation
-    attributes: { label: Compatibility check with a conversation open, render: json }
+    attributes:
+      { label: Compatibility check with a conversation open, render: json }
     validations: { required: true }
   - type: textarea
     id: what

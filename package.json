@@ -5,7 +5,9 @@
   "description": "Find exactly the Gmail conversations and attachments you need and save them locally.",
   "repository": "github:yogakhatri/InboxFoundry-GmailExporter",
   "license": "MIT",
-  "engines": { "node": ">=20.11" },
+  "engines": {
+    "node": ">=20.11"
+  },
   "scripts": {
     "lint": "eslint .",
     "test:unit": "node --test tests/*.test.cjs",
