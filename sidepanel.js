@@ -24,6 +24,7 @@ const CONTENT_FILES = [
   "lib/gmail-date.js",
   "lib/gmail-adapter.js",
   "lib/filter-engine.js",
+  "lib/gmail-original.js",
   "content.js",
 ];
 const FORM_FIELD_IDS = [
@@ -42,6 +43,7 @@ const FORM_FIELD_IDS = [
   "smallerMb",
   "inAnywhere",
   "incremental",
+  "excludeUnsubscribe",
   "includeTerms",
   "excludeTerms",
   "includeMode",
@@ -244,6 +246,7 @@ function readConfig() {
     email: {
       includeTerms: schema.parseTerms($("includeTerms").value),
       excludeTerms: schema.parseTerms($("excludeTerms").value),
+      excludeUnsubscribe: $("excludeUnsubscribe").checked,
       includeMode: $("includeMode").value,
       matchType: $("matchType").value,
       wholeWord: $("wholeWord").checked,
@@ -304,8 +307,14 @@ function validatedConfig() {
   return config;
 }
 
+const FORM_VERSION = 2;
+
 function readForm() {
-  const form = { intent: selectedIntent(), fields: checkedValues("fields") };
+  const form = {
+    formVersion: FORM_VERSION,
+    intent: selectedIntent(),
+    fields: checkedValues("fields"),
+  };
   for (const id of FORM_FIELD_IDS) {
     const element = $(id);
     form[id] = element.type === "checkbox" ? element.checked : element.value;
@@ -313,8 +322,15 @@ function readForm() {
   return form;
 }
 
-function writeForm(form) {
-  if (!form) return;
+function writeForm(saved) {
+  if (!saved) return;
+  const form = { ...saved };
+  // Earlier versions stopped after 1,000 conversations and skipped unsubscribe mail by default.
+  if ((form.formVersion || 1) < 2) {
+    if (String(form.maxThreads) === "1000") form.maxThreads = "100000";
+    if (String(form.maxInspected) === "5000") form.maxInspected = "100000";
+    form.excludeUnsubscribe = false;
+  }
   for (const id of FORM_FIELD_IDS) {
     const element = $(id);
     if (form[id] === undefined) continue;
@@ -668,6 +684,7 @@ async function renderJob() {
     (counters?.rejected ?? 0) + (counters?.unchanged ?? 0);
   $("failedThreads").textContent = counters?.failed ?? 0;
   $("start").disabled = !consented || active || exporting;
+  $("startEverything").disabled = !consented || active || exporting;
   $("stop").disabled = !active;
   const scanDone = !!job?.scanFinishedAt && job.phase === "download";
   $("resume").disabled =
@@ -818,11 +835,90 @@ async function confirmLargeScan(tabId, config) {
   );
 }
 
+/** A readable name for a Gmail list, such as "All Mail" for #all. */
+function viewName(base) {
+  const names = {
+    "#all": "All Mail",
+    "#inbox": "Inbox",
+    "#sent": "Sent",
+    "#starred": "Starred",
+    "#imp": "Important",
+    "#spam": "Spam",
+    "#trash": "Trash",
+    "#drafts": "Drafts",
+    "#snoozed": "Snoozed",
+    "#scheduled": "Scheduled",
+  };
+  const value = String(base || "");
+  if (names[value]) return names[value];
+  const [kind, ...rest] = value.replace(/^#/, "").split("/");
+  let detail = rest.join("/");
+  try {
+    detail = decodeURIComponent(detail.replace(/\+/g, " "));
+  } catch {
+    // Keep it as it is.
+  }
+  if (kind === "label") return `the label "${detail}"`;
+  if (kind === "search") return `the search "${detail}"`;
+  if (kind === "category") return `the ${detail} category`;
+  return value || "this view";
+}
+
+/** Everything Gmail shows in the current view: no search, no rules, every message and every file. */
+function everythingConfig() {
+  const base = readConfig();
+  return schema.normalizeConfig({
+    source: {
+      ...base.source,
+      mode: "current-view",
+      gmailQuery: "",
+      maxMatchedThreads: Math.max(100000, base.source.maxMatchedThreads),
+      maxInspectedThreads: Math.max(100000, base.source.maxInspectedThreads),
+    },
+    email: {
+      includeTerms: [],
+      excludeTerms: [],
+      excludeUnsubscribe: false,
+      threadMode: "whole-thread",
+      ruleScope: "single-message",
+      dateFrom: "",
+      dateTo: "",
+      requireMatchingAttachment: false,
+    },
+    attachments: { action: "all", typeGroups: ["all"], excludeClutter: false },
+    destination: base.destination,
+    output: { ...base.output, contentMode: "full" },
+  });
+}
+
+async function startEverything() {
+  notice("");
+  const tab = await requireGmailTab();
+  const view = await command("VIEW_INFO", {}, tab.id);
+  const size = view.total
+    ? `about ${view.total} conversations`
+    : "every conversation";
+  const minutes = view.total
+    ? ` This may take ${Math.ceil((view.total * SECONDS_PER_THREAD) / 60)} minutes or more; you can stop and resume at any time.`
+    : "";
+  if (
+    !confirm(
+      `Save ${size} in ${viewName(view.base)}, every message and attachment? Each conversation is opened, which marks it as read.${minutes}`,
+    )
+  )
+    return;
+  await beginScan(tab, everythingConfig());
+}
+
 async function startScan() {
   notice("");
   const config = validatedConfig();
   const tab = await requireGmailTab();
   if (!(await confirmLargeScan(tab.id, config))) return;
+  await beginScan(tab, config);
+}
+
+async function beginScan(tab, config) {
   const response = await command("START_SCAN", { config }, tab.id);
   lastStage = "Starting…";
   missedPings = 0;
@@ -1042,6 +1138,29 @@ async function runExports(job, formats, passphrase) {
   }
 }
 
+/**
+ * How to fetch original messages: the Gmail session key, and a fallback that asks the Gmail tab to fetch,
+ * which uses the page's own session if this panel's request isn't accepted.
+ */
+async function originalFetchOptions(job) {
+  const tab = await activeGmailTab().catch(() => null);
+  let ik = job.gmailIk || "";
+  if (!tab) return { ik };
+  try {
+    await ensureInjected(tab.id);
+    if (!ik) ik = (await askTab(tab.id, "SESSION_KEY"))?.ik || "";
+  } catch {
+    return { ik };
+  }
+  return {
+    ik,
+    fetchViaTab: async (url) => {
+      const response = await askTab(tab.id, "FETCH_ORIGINAL", { url });
+      return response?.ok ? response : null;
+    },
+  };
+}
+
 /** The default save: everything selected, in one file. */
 async function runBundle(job, formats, passphrase) {
   exporting = true;
@@ -1050,7 +1169,11 @@ async function runBundle(job, formats, passphrase) {
     $("status").textContent = "Preparing your ZIP…";
     await renderJob();
     const fresh = await store.getJob(job.id);
+    const originalOptions = formats.includes("original")
+      ? await originalFetchOptions(fresh)
+      : {};
     const result = await exporter.buildBundle(fresh, formats, {
+      ...originalOptions,
       store,
       version: chrome.runtime.getManifest().version,
       onProgress: (text) => {
@@ -1081,6 +1204,14 @@ async function runBundle(job, formats, passphrase) {
       parts.push(
         "This batch is marked partial; the reasons are listed above and in the files.",
       );
+    if (result.originals?.total) {
+      const { fetched, rebuilt, total } = result.originals;
+      parts.push(
+        rebuilt
+          ? `${fetched} of ${total} original emails were saved exactly as Gmail stores them; ${rebuilt} were rebuilt from the page instead${fetched ? "" : " (keep the Gmail tab open while saving to allow originals)"}.`
+          : `All ${total} original emails were saved, with their attachments inside.`,
+      );
+    }
     if (queued.length)
       parts.push(
         `${queued.length} file(s) couldn't go in the ZIP, so they're being saved separately. They're listed in attachments.csv.`,
@@ -1366,12 +1497,43 @@ async function probeAttachmentFetch(url) {
   }
 }
 
+/** Tries to fetch one original message. Reports only whether it worked, never the content. */
+async function probeOriginalFetch(response) {
+  if (!response.probeMessageId) return "no message ID to test";
+  const tab = await activeGmailTab();
+  const memo = {};
+  const blob = await exporter
+    .fetchOriginal(
+      response.probeMessageId,
+      {
+        accountSlot: response.accountSlot,
+        gmailIk: response.ik,
+        sourceUrl: response.sourceUrl,
+      },
+      {
+        fetchViaTab: tab
+          ? async (url) => {
+              const reply = await askTab(tab.id, "FETCH_ORIGINAL", { url });
+              return reply?.ok ? reply : null;
+            }
+          : undefined,
+      },
+      memo,
+    )
+    .catch(() => null);
+  if (!blob) return "failed (originals will be rebuilt from the page)";
+  return `ok (link ${memo.preferred + 1}${memo.panelBroken ? ", through the Gmail tab" : ""}${response.ik ? "" : ", no session key"})`;
+}
+
 async function checkCompatibility() {
   const response = await command("CHECK_COMPAT");
-  if (response.report.conversation)
+  if (response.report.conversation) {
     response.report.conversation.attachmentFetch = await probeAttachmentFetch(
       response.probeUrl,
     );
+    response.report.conversation.originalFetch =
+      await probeOriginalFetch(response);
+  }
   $("compatReport").textContent = JSON.stringify(response.report, null, 2);
   $("compatReport").hidden = false;
 }
@@ -1427,6 +1589,7 @@ function wire() {
     }),
   );
   $("start").addEventListener("click", guarded(startScan));
+  $("startEverything").addEventListener("click", guarded(startEverything));
   $("resume").addEventListener("click", guarded(resumeScan));
   $("stop").addEventListener("click", guarded(stopJob));
   $("preview").addEventListener("click", guarded(previewThread));

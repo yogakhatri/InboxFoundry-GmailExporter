@@ -19,7 +19,7 @@ It opens conversations the way you would, so **Gmail marks them as read**. It re
 - A list of what you've already exported, holding Gmail thread and message IDs but no content, is kept so repeat exports can skip it. Clear it with **Forget what was already saved**.
 - Your search form and saved searches are stored locally and may contain addresses or terms you typed.
 
-The extension sends mail data nowhere. Attachment requests go only to Google, using your existing Gmail session. Chrome may apply its own services, such as download safety checks, according to your browser settings.
+The extension sends mail data nowhere. Attachment and original-email requests go only to Gmail (`mail.google.com` and Google's attachment servers), using your existing Gmail session. Chrome may apply its own services, such as download safety checks, according to your browser settings.
 
 ## Keeping and deleting
 

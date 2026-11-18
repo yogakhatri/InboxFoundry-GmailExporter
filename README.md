@@ -10,6 +10,10 @@ Find exactly the Gmail conversations and attachments you need and save them to y
 
 ## What it does
 
+**Want all of it?** Open the Gmail view you want (for example **All Mail**, which holds everything you sent and received except Spam and Trash), then press **Save everything in this Gmail view**. Every conversation on every page is opened, every message in it is read (long conversations are fully expanded), and every attachment is listed. Then press **Save ZIP**.
+
+Or narrow it down:
+
 1. **Search.** Choose attachments, emails, or both. Fill in sender, dates, words, or file type, and InboxFoundry runs that search in your open Gmail tab.
 2. **Review.** It opens each result and lists the conversations and files it found. Nothing downloads yet. Everything starts ticked, so you only untick what you don't want.
 3. **Save.** Press **Save ZIP** to get everything in one file:
@@ -22,9 +26,12 @@ Downloads/InboxFoundry/Batch 001 2026-08-29.zip
 ├── emails.mbox       for mail programs (rebuilt from the page; see the limits below)
 ├── attachments.csv   every file found and what happened to it
 ├── attachments/00001 - Invoice for August/Message-001/invoice.pdf
+├── originals/00001 - Invoice for August/message-001.eml   each email exactly as Gmail stores it
 ├── README.txt
 └── CHECKSUMS.sha256
 ```
+
+`originals/` holds every message exactly as Gmail stores it, using Gmail's own "Download original": all headers (To, Cc, Reply-To, Message-ID), the full text even when Gmail clips a long message, inline images, and every attachment inside the file. Any `.eml` opens in Outlook, Apple Mail, or Thunderbird, and any programming language can read it. If Gmail won't hand over an original, that message is rebuilt from the page instead and its file name says `(rebuilt from page)`, so no message is ever left out.
 
 ZIP opens natively on Windows, macOS, and Linux, and keeps the folders. Text is compressed. A batch over 2 GB becomes numbered parts. If a file can't be fetched for the ZIP, it's saved separately and listed, rather than lost. **Save options** lets you choose formats, add one EML per email, save separate files instead, or encrypt the ZIP with a passphrase, attachments included.
 
@@ -40,7 +47,7 @@ The review lists are built so nothing slips by:
 - **Open in a full tab** gives you more room.
 - Keyboard: ↑ and ↓ move, Home and End jump, Space ticks, Shift+Space ticks a range, Ctrl or Cmd+A ticks everything shown.
 
-**Is this the right tool?** InboxFoundry is for a _specific subset_ of your mail. For a whole-mailbox backup, use [Google Takeout](https://takeout.google.com) or [Got Your Back](https://github.com/GAM-team/got-your-back).
+**Is this the right tool?** InboxFoundry saves a search, a label, or a whole view such as All Mail, organised by conversation and ready to read, sort, or process. For a scheduled backup of a very large mailbox (tens of thousands of conversations), [Google Takeout](https://takeout.google.com) or [Got Your Back](https://github.com/GAM-team/got-your-back) are faster, because they don't open each conversation.
 
 ## Install from source
 
@@ -67,9 +74,11 @@ Gmail changes its page without notice, and this extension depends on it. Under *
 
 ## Known limits
 
-- Fetching attachments for the ZIP has only been tested on the test page, not live Gmail. The compatibility check tests this and reports `attachmentFetch`.
+- Fetching attachments and original emails for the ZIP has only been tested on the test page, not live Gmail. The compatibility check tests both and reports `attachmentFetch` and `originalFetch`.
+- Drafts that were never sent are skipped: a draft opens a compose window, not a conversation. A conversation with a draft reply is still saved.
+- Reading thousands of conversations takes time, about 2 to 4 seconds each. Stop and Resume are safe, so a large mailbox can be done in several sittings.
 - Reads the Gmail web page. A Gmail redesign can break it until the selectors in [`lib/gmail-adapter.js`](lib/gmail-adapter.js) are updated.
-- EML and MBOX files are rebuilt from the page, not Google's original messages. They have no original transport headers, To and Cc are merged, and attachments stay in the ZIP's `attachments` folder rather than inside each message.
+- `emails.mbox` and the optional `eml/` folder are rebuilt from the page, not Google's original messages (use `originals/` for those). They have no original transport headers, To and Cc are merged, and attachments stay in the ZIP's `attachments` folder rather than inside each message.
 - Checksums detect accidental corruption. They aren't proof of authenticity, and these exports aren't forensic evidence.
 - Google Drive links and files Gmail offers no download for are listed but not downloaded. Images embedded inside a message body aren't saved as files.
 - Encryption covers the saved ZIP, including its attachments. Files saved separately aren't encrypted, and captured mail stays readable in the browser until you delete the batch.

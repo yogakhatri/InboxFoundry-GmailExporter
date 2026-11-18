@@ -307,6 +307,60 @@ test("normalizing config survives junk and prototype pollution", () => {
     ),
   );
   assert.equal({}.polluted, undefined);
-  assert.equal(config.source.maxMatchedThreads, 1000);
+  assert.equal(config.source.maxMatchedThreads, 100000);
   assert.equal(config.source.pacingMs, 5000);
+});
+
+test("identifies and excludes unsubscribe messages", () => {
+  const unsubSubject = { subject: "Unsubscribe" };
+  const unsubMessages = [
+    {
+      index: 1,
+      from: "me@example.com",
+      recipients: ["list-unsubscribe@newsletter.com"],
+      bodyTextRaw: "Please unsubscribe me from this mailing list.",
+    },
+  ];
+  assert.equal(filters.isUnsubscribeThread(unsubSubject, unsubMessages), true);
+  assert.equal(
+    filters.isUnsubscribeThread({ subject: "Re: unsubscribe" }, unsubMessages),
+    true,
+  );
+  assert.equal(
+    filters.isUnsubscribeThread({ subject: "Opt-out request" }, unsubMessages),
+    true,
+  );
+
+  // Normal newsletter with unsubscribe link in footer should NOT be marked as an unsubscribe message
+  const normalNewsletter = { subject: "Summer Sale 50% Off" };
+  const normalMessages = [
+    {
+      index: 1,
+      from: "deals@store.com",
+      recipients: ["me@example.com"],
+      bodyTextRaw:
+        "Check out our new catalog! If you wish to unsubscribe, click here.",
+    },
+  ];
+  assert.equal(
+    filters.isUnsubscribeThread(normalNewsletter, normalMessages),
+    false,
+  );
+
+  // Evaluate thread with excludeUnsubscribe: true
+  const evaluationExcluded = filters.evaluateThread(
+    unsubSubject,
+    unsubMessages,
+    schema.normalizeConfig({ email: { excludeUnsubscribe: true } }),
+  );
+  assert.equal(evaluationExcluded.matched, false);
+  assert.ok(evaluationExcluded.reasons.includes("unsubscribe-message"));
+
+  // Evaluate thread with excludeUnsubscribe: false
+  const evaluationIncluded = filters.evaluateThread(
+    unsubSubject,
+    unsubMessages,
+    schema.normalizeConfig({ email: { excludeUnsubscribe: false } }),
+  );
+  assert.equal(evaluationIncluded.matched, true);
 });

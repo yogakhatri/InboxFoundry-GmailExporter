@@ -220,3 +220,112 @@ test("one ZIP: selected files only, failures queued separately, nothing lost", a
   assert.match(attachments[3].error, /Saved separately/);
   assert.equal(attachments[1].state, "discovered");
 });
+
+test("original emails go in the ZIP, and any that can't be fetched are rebuilt rather than lost", async () => {
+  const threads = [{ id: "j:a", outcome: "matched" }];
+  const records = [
+    {
+      id: "j:a",
+      sourceMessageIds: ["18c2f3a1b2c3d4e5", "18c2f3a1b2c3d4e6", null],
+      record: {
+        recordId: "r1",
+        subject: "Long chat",
+        folder: "Batch 001/00001 - Long chat",
+        messages: [1, 2, 3].map((index) => ({
+          index,
+          from: "a@b.c",
+          bodyTextRaw: `message ${index}`,
+          attachments: [],
+        })),
+      },
+    },
+  ];
+  const requested = [];
+  const raw = "From: A <a@b.c>\r\nSubject: Long chat\r\n\r\nhello";
+  const result = await exporter.buildBundle(
+    { ...job, accountSlot: "0", gmailIk: "abc123def0" },
+    ["original", "html"],
+    {
+      store: fakeStore(threads, records, []),
+      wait: noWait,
+      fetchImpl: async (url) => {
+        requested.push(url);
+        if (url.includes("d4e5") && url.includes("view=att"))
+          return response(200, "message/rfc822", raw);
+        if (url.includes("view=om"))
+          return response(200, "text/html", "<html>Sign in</html>");
+        return response(404, "text/plain");
+      },
+    },
+  );
+  assert.deepEqual(result.originals, {
+    fetched: 1,
+    rebuilt: 2,
+    total: 3,
+    gaveUp: false,
+  });
+  // The link that worked is tried first next time, and nothing outside Gmail is ever requested.
+  assert.ok(
+    requested.every((url) =>
+      url.startsWith("https://mail.google.com/mail/u/0/"),
+    ),
+  );
+  const zip = await result.files[0].blob.text();
+  assert.ok(zip.includes("originals/00001 - Long chat/message-001.eml"));
+  assert.ok(
+    zip.includes(
+      "originals/00001 - Long chat/message-002 (rebuilt from page).eml",
+    ),
+  );
+  assert.ok(
+    zip.includes(
+      "originals/00001 - Long chat/message-003 (rebuilt from page).eml",
+    ),
+  );
+});
+
+test("original emails fall back to the Gmail tab when the panel's request isn't accepted", async () => {
+  const memo = {};
+  const viaTab = [];
+  const blob = await exporter.fetchOriginal(
+    "18c2f3a1b2c3d4e5",
+    { accountSlot: "1", gmailIk: "" },
+    {
+      wait: noWait,
+      fetchImpl: async () => response(200, "text/html", "<html>Sign in</html>"),
+      fetchViaTab: async (url) => {
+        viaTab.push(url);
+        return {
+          contentType: "text/html",
+          text: '<pre id="raw_message_text">From: a@b.c\nDate: Mon\n\nhi</pre>',
+        };
+      },
+    },
+    memo,
+  );
+  assert.equal(await blob.text(), "From: a@b.c\r\nDate: Mon\r\n\r\nhi");
+  assert.equal(viaTab.length, 1);
+  assert.equal(memo.panelBroken, true);
+});
+
+test("original emails stop being requested when every link keeps failing", async () => {
+  const memo = {};
+  let calls = 0;
+  for (let index = 0; index < 10; index++) {
+    const blob = await exporter.fetchOriginal(
+      "18c2f3a1b2c3d4e5",
+      { accountSlot: "0" },
+      {
+        wait: noWait,
+        fetchImpl: async () => {
+          calls++;
+          return response(404, "text/plain");
+        },
+      },
+      memo,
+    );
+    assert.equal(blob, null);
+  }
+  assert.equal(memo.disabled, true);
+  assert.equal(calls, 12);
+});

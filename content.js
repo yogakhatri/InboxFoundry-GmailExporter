@@ -12,12 +12,13 @@
     gmailAdapter,
     gmailDate,
     filterEngine,
+    gmailOriginal,
   } = globalThis.InboxFoundry;
   const CONSENT_KEY = "inboxFoundryPrivacyAcknowledgedV1";
   const BATCH_COUNTER_KEY = "inboxFoundryNextBatchNumber";
   const LEASE_MS = 180000;
   const MAX_THREAD_ATTEMPTS = 3;
-  const MAX_CONSECUTIVE_FAILURES = 5;
+  const MAX_CONSECUTIVE_FAILURES = 10;
   const MAX_UNREAD_SWEEPS = 25;
   const MAX_CONCURRENT_DOWNLOADS = 3;
   const DOWNLOAD_STALL_MS = 15 * 60 * 1000;
@@ -254,15 +255,27 @@
   /** Returns 'matched', 'rejected', 'unchanged', or 'duplicate'. Throws if the conversation can't be captured. */
   async function captureOpenThread(rowInfo) {
     state.stage = "Reading the conversation…";
-    await gmail.expandThread();
+    await gmail.expandThread(rowInfo?.countHint);
     let view = gmail.extractThread();
     if (!view.messages.length) {
       await sleep(1200);
-      await gmail.expandThread();
+      await gmail.expandThread(rowInfo?.countHint);
       view = gmail.extractThread();
     }
     if (!view.messages.length)
       throw new Error("No message body could be read from this conversation.");
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (
+        view.messagesNotExpanded === 0 &&
+        (!rowInfo?.countHint || view.messages.length >= rowInfo.countHint)
+      ) {
+        break;
+      }
+      await sleep(800 + attempt * 400);
+      await gmail.expandThread(rowInfo?.countHint);
+      view = gmail.extractThread();
+    }
 
     const strongRowKey = rowInfo?.strong ? rowInfo.key : null;
     if (view.threadId && state.done.has(view.threadId)) {
@@ -386,10 +399,14 @@
     )
       warnings.push("date-unverified");
     if (identity.weak) warnings.push("no-gmail-thread-id");
+    const clipped = kept.filter((message) => message.clipped).length;
+    // The page shows only the start of these; the original .eml in the ZIP has them in full.
+    if (clipped) warnings.push(`messages-clipped-by-gmail:${clipped}`);
     if (
       warnings.some(
         (item) =>
-          item.startsWith("messages-") || item.startsWith("gmail-shows"),
+          item.startsWith("messages-not-readable") ||
+          item.startsWith("gmail-shows"),
       )
     )
       counters.incomplete++;
@@ -457,7 +474,14 @@
           excluded: false,
           url: view.url,
         },
-        record: { id: threadId, jobId: state.job.id, seq, record },
+        record: {
+          id: threadId,
+          jobId: state.job.id,
+          seq,
+          record,
+          // Kept even when IDs are left out of the export, so original messages can still be fetched.
+          sourceMessageIds: kept.map((message) => message.messageId || null),
+        },
         attachments,
       },
     });
@@ -466,6 +490,7 @@
       counters,
       nextAttachmentSeq: state.attachmentSeq,
       nextSeq: state.seq,
+      ...sessionKeyPatch(),
     });
     return "matched";
   }
@@ -503,10 +528,73 @@
     });
   }
 
+  async function recordSkippedRow(rowInfo, reason) {
+    const key = rowInfo?.key || `skip-${Date.now()}`;
+    const seq = state.seq++;
+    const subject =
+      rowInfo?.subject || (reason === "gmail-draft" ? "Draft" : "Unsubscribe");
+    const from = rowInfo?.sender || "";
+    await request("PUT_THREAD_BUNDLE", {
+      bundle: {
+        thread: {
+          id: `${state.job.id}:${key}`,
+          jobId: state.job.id,
+          seq,
+          threadKey: key,
+          rowKey: key,
+          outcome: "rejected",
+          subject,
+          from,
+          reasons: [reason],
+          excluded: true,
+          wasUnread: !!rowInfo?.unread,
+        },
+      },
+    }).catch(() => {});
+    markDone(key);
+    const counters = {
+      ...state.job.counters,
+      rejected: state.job.counters.rejected + 1,
+    };
+    await saveJob({ counters, nextSeq: state.seq });
+    await logEvent("thread-skipped", {
+      ordinal: counters.inspected + counters.rejected,
+      reason,
+      subject: subject.slice(0, 80),
+    });
+  }
+
+  /** Gmail's session key, which some "original message" links need. Saved on the job once found. */
+  function sessionKeyPatch() {
+    if (state.job?.gmailIk) return {};
+    const ik = gmailOriginal.findIk(document);
+    return ik ? { gmailIk: ik } : {};
+  }
+
   /** A single unreadable conversation is recorded and skipped, so it can never block everything after it. */
   async function processRow(rowInfo, listHash) {
+    if (
+      state.config.email?.excludeUnsubscribe === true &&
+      rowInfo?.isUnsubscribe
+    ) {
+      state.stage = "Skipping unsubscribe message…";
+      await recordSkippedRow(rowInfo, "unsubscribe-message");
+      return true;
+    }
+    // A draft on its own opens a compose window, not a conversation, so there is nothing to read.
+    if (rowInfo?.isStandaloneDraft) {
+      state.stage = "Skipping a draft…";
+      await recordSkippedRow(rowInfo, "gmail-draft");
+      return true;
+    }
     state.stage = `Opening conversation ${state.job.counters.inspected + 1}…`;
     let opened = await gmail.openThread(rowInfo.element);
+    if (!opened && gmail.lastOpenOutcome() === "compose") {
+      state.stage = "Skipping a draft…";
+      await recordSkippedRow(rowInfo, "gmail-draft");
+      await gmail.returnToList(listHash).catch(() => {});
+      return true;
+    }
     if (!opened) {
       await gmail.returnToList(listHash);
       await sleep(800);
@@ -514,8 +602,14 @@
         .listRows(state.page)
         .find((row) => row.key === rowInfo.key);
       if (again) opened = await gmail.openThread(again.element);
+      if (!opened && gmail.lastOpenOutcome() === "compose") {
+        await recordSkippedRow(rowInfo, "gmail-draft");
+        await gmail.returnToList(listHash).catch(() => {});
+        return true;
+      }
     }
     if (!opened) {
+      await gmail.closeComposeWindows();
       await recordFailure(rowInfo, new Error("The conversation did not open."));
       await gmail.returnToList(listHash);
       return false;
@@ -528,7 +622,18 @@
       await recordFailure(rowInfo, error);
       succeeded = false;
     }
-    await gmail.returnToList(listHash);
+    try {
+      await gmail.returnToList(listHash);
+    } catch {
+      if (!gmail.isThreadOpen()) return succeeded;
+      await sleep(600);
+      try {
+        await gmail.returnToList(listHash);
+      } catch (retryError) {
+        if (!gmail.isThreadOpen()) return succeeded;
+        throw retryError;
+      }
+    }
     return succeeded;
   }
 
@@ -643,8 +748,19 @@
         addPartialReason("limit-inspected");
         return "limit";
       }
+      if (gmail.isComposeOpen()) await gmail.closeComposeWindows();
+      const targetListHash =
+        state.page > 1
+          ? `${state.job.sourceBase}/p${state.page}`
+          : state.job.sourceBase;
       if (gmail.isThreadOpen() && !gmail.listRows(state.page).length)
-        await gmail.returnToList(currentListHash());
+        await gmail.returnToList(targetListHash);
+      if (gmailAdapter.comparableBase(currentBase()) !== sourceBase) {
+        try {
+          await gmail.returnToList(targetListHash);
+          await sleep(500);
+        } catch {}
+      }
       if (gmailAdapter.comparableBase(currentBase()) !== sourceBase)
         throw Object.assign(
           new Error(
@@ -654,7 +770,11 @@
         );
 
       state.page = gmailAdapter.parseView(location.hash).page;
-      const hasRows = await gmail.waitForRows(sawRows ? 15000 : 8000);
+      let hasRows = await gmail.waitForRows(sawRows ? 15000 : 8000);
+      if (!hasRows && gmail.isThreadOpen()) {
+        await gmail.returnToList(targetListHash);
+        hasRows = await gmail.waitForRows(8000);
+      }
       if (hasRows) sawRows = true;
       // Rows that were there and have gone are not proof of the end: the list may just be slow or broken.
       // An unread search is the exception, because reading mail really does empty it.
@@ -667,7 +787,7 @@
         ? nextUnprocessedRow(gmail.listRows(state.page))
         : null;
       if (row) {
-        const succeeded = await processRow(row, currentListHash());
+        const succeeded = await processRow(row, targetListHash);
         consecutiveFailures = succeeded ? 0 : consecutiveFailures + 1;
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
           throw new Error(
@@ -726,6 +846,7 @@
       state.job.partialReasons = [];
       await saveJob();
       await logEvent("scan-started", { mode: state.config.source.mode });
+      await gmail.closeComposeWindows();
       await loadProgress();
       await loadLedger();
 
@@ -881,6 +1002,7 @@
       accountEmail: accountEmail(),
       ownerTabId: state.tabId,
     });
+    state.job.gmailIk = gmailOriginal.findIk(document) || "";
     await saveJob();
     return state.job.id;
   }
@@ -1106,7 +1228,18 @@
             .messages.flatMap((message) => message.attachments)
             .find((item) => item.url)?.url
         : null;
-      return { report: gmail.compatibilityReport(), probeUrl };
+      const probeMessageId = gmail.isThreadOpen()
+        ? gmail.extractThread().messages.find((item) => item.messageId)
+            ?.messageId || null
+        : null;
+      return {
+        report: gmail.compatibilityReport(),
+        probeUrl,
+        probeMessageId,
+        ik: gmailOriginal.findIk(document) || "",
+        accountSlot: accountSlot(),
+        sourceUrl: location.href,
+      };
     },
     OPEN_QUERY: (message) => {
       gmail.search(message.query);
@@ -1149,6 +1282,23 @@
       }
       return {};
     },
+    /** Fallback for original messages: the Gmail page fetches from its own site, with its own session. */
+    FETCH_ORIGINAL: async (message) => {
+      if (!gmailOriginal.isOriginalUrl(message.url))
+        throw new Error("Only Gmail original-message links can be fetched.");
+      const response = await fetch(message.url, {
+        credentials: "same-origin",
+        redirect: "follow",
+      });
+      if (!response.ok) throw new Error(`Gmail answered ${response.status}.`);
+      const text = await response.text();
+      return {
+        contentType: response.headers.get("content-type") || "",
+        text,
+        ik: state.job?.gmailIk || gmailOriginal.findIk(document) || "",
+      };
+    },
+    SESSION_KEY: () => ({ ik: gmailOriginal.findIk(document) || "" }),
     PREVIEW_THREAD: async (message) => {
       if (!gmail.isThreadOpen())
         throw new Error(

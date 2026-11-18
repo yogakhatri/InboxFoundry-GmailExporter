@@ -33,6 +33,9 @@ Use a dedicated account with synthetic mail. Record browser version, Gmail langu
 - [ ] Save ZIP produces one download with real, openable attachments.
 - [ ] Rows in the panel match what's in Gmail, with the same subject and dates.
 - [ ] Long conversation with collapsed messages and trimmed content: all messages captured.
+- [ ] All Mail with **Save everything in this Gmail view**: sent and received mail, more than one page, a draft, a conversation with a draft reply. Every conversation saved once; the draft skipped; nothing marked unreadable.
+- [ ] `originals/` holds one `.eml` per message, each opening in a mail program with its attachments; the compatibility check reports `originalFetch` starting with `ok`.
+- [ ] A message long enough for Gmail to show "[Message clipped]": the conversation is flagged and its original is complete.
 - [ ] Newsletter with "Download" links and an app-store badge: nothing opens, nothing listed as a file.
 - [ ] Attachments: PDF, same name twice, Drive link, large file. The right files land in the right folders, and sizes look right.
 - [ ] Inbox, All Mail, a label, a search, Spam, Trash; reading pane on and off; conversation view off.

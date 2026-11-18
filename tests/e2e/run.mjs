@@ -208,6 +208,34 @@ async function withBrowser(options, body, flags = []) {
         response.end("<!doctype html>landing");
         return;
       }
+      // "Download original" and "Show original": each message exactly as stored, here a small RFC 822 text.
+      const rawFor = (id) =>
+        `Received: by fixture\r\nFrom: Fixture <fixture@example.test>\r\nSubject: Original ${id}\r\nMessage-ID: <${id}@fixture>\r\n\r\nOriginal body of ${id}\r\n`;
+      if (
+        url.searchParams.get("view") === "att" &&
+        url.searchParams.get("disp") === "comp"
+      ) {
+        const id = url.searchParams.get("th");
+        hits.push(`orig:${id}`);
+        if (serverState.originals === "blocked") {
+          response.writeHead(200, { "content-type": "text/html" });
+          response.end("<!doctype html><html>Sign in</html>");
+          return;
+        }
+        response.writeHead(200, { "content-type": "message/rfc822" });
+        response.end(rawFor(id));
+        return;
+      }
+      if (url.searchParams.get("view") === "om") {
+        hits.push(`om:${url.searchParams.get("permmsgid")}`);
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(
+          serverState.originals === "blocked"
+            ? "<!doctype html><html>Sign in</html>"
+            : `<html><body><pre id="raw_message_text">${rawFor("om").replace(/</g, "&lt;")}</pre></body></html>`,
+        );
+        return;
+      }
       if (url.searchParams.get("view") === "att") {
         const name = url.searchParams.get("name") || "file.bin";
         hits.push(`att:${name}`);
@@ -383,6 +411,8 @@ async function withBrowser(options, body, flags = []) {
           `document.querySelector('input[name="saveMode"][value="separate"]').click()`,
         ),
       async consent() {
+        // The panel now defaults to "Both". Most scenarios were written for files, so they start there.
+        await this.intent("attachments");
         await this.click("acknowledge");
         await waitFor(
           async () => !(await this.disabled("start")),
@@ -1457,7 +1487,7 @@ scenario(
   "many failures in a row stop the job instead of walking the mailbox",
   {
     pages: [
-      [..."abcdefgh"].map((letter) =>
+      [..."abcdefghijkl"].map((letter) =>
         mkThread(`bad${letter}`, { noBody: true }),
       ),
     ],
@@ -1466,8 +1496,8 @@ scenario(
     await ui.consent();
     await ui.intent("emails");
     await ui.click("start");
-    const done = await untilJob(["failed"], 120000);
-    equal(done.counters.failed, 5, "stops after five in a row");
+    const done = await untilJob(["failed"], 420000);
+    equal(done.counters.failed, 10, "stops after ten in a row");
     check(!(await ui.disabled("resume")), "can be resumed");
   },
 );
@@ -1702,7 +1732,12 @@ scenario(
       0,
       "no link was clicked",
     );
-    equal(hits, [], "no sender URL was contacted");
+    // Original emails are fetched from Gmail itself; only links written by the sender must stay untouched.
+    equal(
+      hits.filter((hit) => !hit.startsWith("orig:") && !hit.startsWith("om:")),
+      [],
+      "no sender URL was contacted",
+    );
   },
 );
 
@@ -2595,6 +2630,212 @@ if (process.env.INBOXFOUNDRY_SHOTS) {
     },
   );
 }
+
+// ---- All Mail: everything, in one click ----
+
+const longChat = mkThread("longchat", {
+  subject: "Project thread with Ana",
+  collapseAfterFirst: true,
+  collapsedMessages: true,
+  messages: Array.from({ length: 30 }, (_, index) => ({
+    sender: index % 2 ? "owner@example.test" : "ana@example.test",
+    senderName: index % 2 ? "me" : "Ana",
+    body: `Reply number ${index + 1}`,
+    attachments:
+      index === 4
+        ? [{ name: "deck.pdf" }]
+        : index === 19
+          ? [{ name: "notes.txt" }]
+          : [],
+  })),
+});
+const ALL_MAIL_PAGES = [
+  [
+    mkThread("recv", {
+      subject: "Received with a file",
+      attachments: [{ name: "invoice.pdf" }],
+    }),
+    mkThread("sent", {
+      subject: "Something I sent",
+      rowSender: "To: Ana",
+      sender: "owner@example.test",
+      senderName: "me",
+    }),
+    longChat,
+    mkThread("draftonly", { subject: "Unfinished idea", draftOnly: true }),
+  ],
+  [
+    mkThread("withdraft", {
+      subject: "Reply pending",
+      rowSender: "me, Ana, Draft",
+      messages: [{ body: "first" }, { body: "second" }],
+    }),
+    mkThread("older", { subject: "Old mail" }),
+  ],
+];
+
+scenario(
+  "All Mail: one click saves every conversation, message and file, sent and received",
+  { pages: ALL_MAIL_PAGES },
+  async ({
+    ui,
+    gmail,
+    panel,
+    untilJob,
+    untilNotice,
+    hits,
+    downloads,
+    temp,
+  }) => {
+    await evaluate(gmail, `location.hash = '#all'; 0`);
+    await delay(300);
+    await ui.consent();
+    await ui.click("startEverything");
+    const done = await untilJob(["ready", "failed", "stopped"], 180000);
+    equal(
+      [done.status, done.counters.failed, done.partialReasons],
+      ["ready", 0, []],
+      `finished cleanly: ${done.lastError || ""}`,
+    );
+    equal(done.counters.matched, 5, "every conversation except the bare draft");
+    equal(done.counters.messages, 35, "every message, all 30 of the long one");
+    equal(done.counters.incomplete, 0, "no conversation is missing messages");
+    equal(
+      await evaluate(gmail, "window.__wrongPresses"),
+      0,
+      "Gmail's Compose button, Drafts link and other dialogs are never pressed",
+    );
+    equal(
+      await evaluate(
+        gmail,
+        "!!document.querySelector('input[name=subjectbox]')",
+      ),
+      false,
+      "no compose window is left open",
+    );
+    const files = await evaluate(
+      panel,
+      `(async () => (await store.allAttachments(currentJob.id)).map(f => [f.fileName, f.selected]).sort())()`,
+    );
+    equal(
+      files,
+      [
+        ["deck.pdf", true],
+        ["invoice.pdf", true],
+        ["notes.txt", true],
+      ],
+      "every attachment is found and ticked",
+    );
+    check(
+      (await ui.text("saveLine")).startsWith(
+        "5 of 5 conversation(s) and 3 file(s)",
+      ),
+      `save line: ${await ui.text("saveLine")}`,
+    );
+
+    await ui.click("save");
+    await untilNotice("Saved to Downloads");
+    check(
+      (await ui.notice()).includes("All 35 original emails were saved"),
+      `originals notice: ${await ui.notice()}`,
+    );
+    equal(
+      hits.filter((hit) => hit.startsWith("orig:")).length,
+      35,
+      "each original is fetched once",
+    );
+    const zip = (await listFiles(downloads)).find((file) =>
+      file.endsWith(".zip"),
+    );
+    const target = join(temp, "all");
+    extractZip(zip, target);
+    await verifyChecksums(target);
+    const names = (await listFiles(target)).map((file) =>
+      file.slice(target.length + 1),
+    );
+    const originals = names.filter((name) => name.startsWith("originals/"));
+    equal(originals.length, 35, "one original .eml per message");
+    check(
+      names.includes(
+        "originals/00003 - Project thread with Ana/message-030.eml",
+      ),
+      `long conversation originals: ${originals.filter((n) => n.includes("Project")).length}`,
+    );
+    check(
+      names.includes(
+        "attachments/00003 - Project thread with Ana/Message-005/deck.pdf",
+      ) &&
+        names.includes(
+          "attachments/00003 - Project thread with Ana/Message-020/notes.txt",
+        ),
+      `attachments of the long conversation: ${names.filter((n) => n.startsWith("attachments/"))}`,
+    );
+    const eml = await readFile(
+      join(target, "originals/00003 - Project thread with Ana/message-030.eml"),
+      "utf8",
+    );
+    check(eml.startsWith("Received: by fixture\r\n"), "original kept as-is");
+    const json = JSON.parse(
+      await readFile(join(target, "emails.json"), "utf8"),
+    );
+    const chat = json.threads.find((thread) =>
+      thread.subject.startsWith("Project"),
+    );
+    equal(chat.messages.length, 30, "JSON has all 30 messages");
+    equal(
+      chat.messages.map((message) => message.bodyTextRaw.trim()).slice(0, 3),
+      ["Reply number 1", "Reply number 2", "Reply number 3"],
+      "messages in order with their text",
+    );
+    check(
+      json.threads.some((thread) => thread.subject === "Something I sent"),
+      "sent mail is included",
+    );
+    const html = await readFile(join(target, "emails.html"), "utf8");
+    check(html.includes("Original email</a>"), "the page links each original");
+  },
+);
+
+scenario(
+  "All Mail: originals that Gmail won't hand over are rebuilt, never lost",
+  { pages: [ALL_MAIL_PAGES[0]] },
+  async ({
+    ui,
+    gmail,
+    untilJob,
+    untilNotice,
+    serverState,
+    downloads,
+    temp,
+  }) => {
+    serverState.originals = "blocked";
+    await evaluate(gmail, `location.hash = '#all'; 0`);
+    await delay(300);
+    await ui.consent();
+    await ui.click("startEverything");
+    const done = await untilJob(["ready", "failed"], 180000);
+    equal(done.counters.messages, 32, "all messages captured");
+    await ui.click("save");
+    await untilNotice("Saved to Downloads");
+    check(
+      (await ui.notice()).includes("0 of 32 original emails"),
+      `notice: ${await ui.notice()}`,
+    );
+    const zip = (await listFiles(downloads)).find((file) =>
+      file.endsWith(".zip"),
+    );
+    const target = join(temp, "blocked");
+    extractZip(zip, target);
+    const originals = (await listFiles(target)).filter((file) =>
+      file.includes("/originals/"),
+    );
+    equal(originals.length, 32, "every message still has an .eml");
+    check(
+      originals.every((file) => file.endsWith("(rebuilt from page).eml")),
+      "rebuilt files say so",
+    );
+  },
+);
 
 // ---- Runner ----
 

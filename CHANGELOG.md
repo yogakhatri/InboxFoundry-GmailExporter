@@ -8,6 +8,11 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 
 ### Fixed
 
+- Scans no longer stop after one conversation, or end with "0 of 0 conversations". Gmail's always-visible Compose button and Drafts link were mistaken for an open draft, so every conversation looked like it failed to open. A compose window is now recognised only by its subject field and is closed using its own button.
+- Expanding a long conversation only presses controls inside the conversation, never the sidebar, the list's Older button, or a chat window, and waits longer for long conversations to load.
+- Drafts are skipped and counted, not reported as unreadable. A conversation with a draft reply is still read.
+- "Skip unsubscribe messages" is now off by default, so nothing is left out unless you ask.
+
 - New users can now start: the consent notice, filters, and all controls are reachable, and the search form really drives the search.
 - The Gmail tab no longer freezes at the end of a page of results.
 - Links inside emails are never clicked or treated as attachments.
@@ -22,6 +27,12 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 - Rules can no longer freeze the page: wildcards run in linear time, and commas no longer break quoted phrases.
 
 ### Changed
+
+- **Save everything in this Gmail view**: one button saves every conversation, message, and attachment in All Mail, Sent, a label, or any other list. Search defaults to emails and attachments together.
+- **Original emails**: the ZIP now includes `originals/`, every message exactly as Gmail stores it, with all headers and attachments inside. Any message whose original can't be fetched is rebuilt from the page instead.
+- Safety limits default to 100,000 conversations, so large mailboxes aren't cut off at 1,000.
+- Gmail's "[Message clipped]" is flagged per conversation.
+- The compatibility check also tests fetching an original email (`originalFetch`).
 
 - One ZIP by default holds the emails in every format and the selected attachments, with links from the readable page to each file. A file that can't be added is saved separately and listed.
 - Review was rebuilt so nothing is missed: everything starts ticked, with search, filters, sorting, bulk ticks, a not-selected view, Shift-click ranges, Undo, full keyboard control, a live Save bar, and a full-tab view.

@@ -578,3 +578,15 @@ body.full-tab #fileList {
 .file-row {
   user-select: none;
 }
+
+.everything {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line, #ccd6ce);
+}
+.everything button {
+  width: 100%;
+  font-weight: 600;
+}

@@ -84,9 +84,9 @@ for (const match of html.matchAll(
 const ids = new Set(
   [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]),
 );
-for (const match of panel.matchAll(/\$\('([^']+)'\)/g)) {
-  if (!ids.has(match[1]))
-    errors.push(`sidepanel.js references missing #${match[1]}`);
+for (const match of panel.matchAll(/\$\((['"])([^'"]+)\1\)/g)) {
+  if (!ids.has(match[2]))
+    errors.push(`sidepanel.js references missing #${match[2]}`);
 }
 const decorativeIds = new Set([
   "intentChoices",
@@ -101,7 +101,11 @@ const decorativeIds = new Set([
   "filesHeading",
 ]);
 for (const id of ids) {
-  if (!decorativeIds.has(id) && !panel.includes(`'${id}'`))
+  if (
+    !decorativeIds.has(id) &&
+    !panel.includes(`'${id}'`) &&
+    !panel.includes(`"${id}"`)
+  )
     errors.push(`#${id} in sidepanel.html is not wired to anything`);
 }
 if (/\.innerHTML\s*=/.test(panel))
@@ -111,8 +115,8 @@ if (/\.innerHTML\s*=/.test(panel))
 
 // Injected files.
 const injected = panel.match(/const CONTENT_FILES = \[([\s\S]*?)\]/)?.[1] ?? "";
-const injectedFiles = [...injected.matchAll(/'([^']+)'/g)].map(
-  (match) => match[1],
+const injectedFiles = [...injected.matchAll(/(['"])([^'"]+)\1/g)].map(
+  (match) => match[2],
 );
 if (injectedFiles.at(-1) !== "content.js")
   errors.push("content.js must be injected last");
@@ -127,10 +131,13 @@ if (/\.click\(\)/.test(content))
   errors.push("content.js must not call click() directly");
 for (const file of scripts) {
   const source = await read(file);
-  // The only network use is fetching Gmail attachments and the compatibility test, both limited to Gmail's hosts.
-  const allowedFetch = ["lib/exporter.js", "sidepanel.js"].includes(
-    file.replace(/\\/g, "/"),
-  );
+  // The only network use is fetching Gmail attachments, original messages, and the compatibility test, all
+  // limited to Gmail's hosts. content.js may fetch original messages from its own Gmail page as a fallback.
+  const allowedFetch = [
+    "lib/exporter.js",
+    "sidepanel.js",
+    "content.js",
+  ].includes(file.replace(/\\/g, "/"));
   if (
     /XMLHttpRequest|WebSocket\(|sendBeacon|EventSource/.test(source) ||
     (!allowedFetch && /\bfetch\(/.test(source))
@@ -144,7 +151,10 @@ for (const file of [
   "sidepanel.css",
   "manifest.json",
 ]) {
-  if (!packageScript.includes(`'${file.replace(/\\/g, "/")}'`))
+  if (
+    !packageScript.includes(`'${file.replace(/\\/g, "/")}'`) &&
+    !packageScript.includes(`"${file.replace(/\\/g, "/")}"`)
+  )
     errors.push(`release package is missing ${file}`);
 }
 

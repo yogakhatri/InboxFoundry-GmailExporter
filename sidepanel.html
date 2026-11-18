@@ -76,16 +76,22 @@
       </nav>
 
       <section class="card" id="searchSection">
-        <h2>What do you want to save?</h2>
+        <div class="everything">
+          <button id="startEverything" type="button">
+            Save everything in this Gmail view
+          </button>
+          <p class="micro">
+            Every conversation on every page of what Gmail shows now (for
+            example All Mail, Sent, or a label), with every message, sent and
+            received, and every attachment. Filters below are ignored. Opening
+            each conversation marks it as read.
+          </p>
+        </div>
+        <h2>Or choose what to save</h2>
         <fieldset class="intent" id="intentChoices">
           <legend class="visually-hidden">What to save</legend>
           <label
-            ><input
-              type="radio"
-              name="intent"
-              value="attachments"
-              checked
-            /><span
+            ><input type="radio" name="intent" value="attachments" /><span
               ><strong>Attachments</strong
               ><small>Files from matching mail</small></span
             ></label
@@ -97,7 +103,7 @@
             ></label
           >
           <label
-            ><input type="radio" name="intent" value="both" /><span
+            ><input type="radio" name="intent" value="both" checked /><span
               ><strong>Both</strong
               ><small>Conversations and their files</small></span
             ></label
@@ -203,6 +209,11 @@
             <label class="check"
               ><input id="incremental" type="checkbox" />Skip mail already saved
               from this same search (new replies are still picked up)</label
+            >
+            <label class="check"
+              ><input id="excludeUnsubscribe" type="checkbox" />Skip
+              "unsubscribe" requests (drafts are always skipped: they have no
+              sent mail to read)</label
             >
 
             <h3>Extra rules checked inside each conversation</h3>
@@ -403,14 +414,14 @@
                   id="maxThreads"
                   type="number"
                   min="1"
-                  value="1000"
+                  value="100000"
               /></label>
               <label
                 >Stop after opening<input
                   id="maxInspected"
                   type="number"
                   min="1"
-                  value="5000"
+                  value="100000"
               /></label>
             </div>
             <p class="micro">
@@ -629,6 +640,11 @@
               <legend>Email formats to include</legend>
               <div id="formats" class="checks vertical">
                 <label
+                  ><input type="checkbox" value="original" checked />Original
+                  emails (EML exactly as Gmail stores them, with attachments
+                  inside; ZIP only)</label
+                >
+                <label
                   ><input type="checkbox" value="html" checked />Readable page
                   (HTML; print it to save as PDF)</label
                 >
@@ -748,6 +764,7 @@
     <script src="lib/gmail-query.js"></script>
     <script src="lib/attachment-analysis.js"></script>
     <script src="lib/gmail-adapter.js"></script>
+    <script src="lib/gmail-original.js"></script>
     <script src="lib/review-list.js"></script>
     <script src="lib/job-store.js"></script>
     <script src="lib/sha256.js"></script>

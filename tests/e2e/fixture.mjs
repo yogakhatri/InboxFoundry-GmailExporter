@@ -14,9 +14,24 @@ export function fixtureHtml(options) {
   const data = JSON.stringify(options).replace(/</g, "\\u003c");
   return `<!doctype html><html lang="${options.lang || "en"}"><head><meta charset="utf-8"><title>Inbox (3) - owner@example.test - Gmail</title>
 <style>body{font:14px system-ui;margin:0}td{padding:6px}#views>div{padding:8px}.hidden{display:none}</style></head>
-<body><div role="main"><div id="toolbar"></div><div id="list"></div><div id="views"></div></div><script>
+<body><script>var GLOBALS=[null,null,1,"x",null,null,null,"y",null,"f00ba4c0de",[1,"]"]];</script>
+<div role="navigation" id="nav"><div role="button" id="composeButton" aria-label="Compose" data-tooltip="Compose">Compose</div><a href="#inbox" aria-label="Inbox">Inbox</a><a href="#drafts" id="draftsLink" aria-label="Drafts 2">Drafts</a><a href="#sent" aria-label="Sent">Sent</a><a href="#all" aria-label="All Mail">All Mail</a></div>
+<div role="dialog" id="chatPopup" aria-label="Chat"><span>Chat is on</span><div role="button" id="chatClose" aria-label="Close" class="Ha">x</div></div>
+<div id="composeHost"></div>
+<div role="main"><div id="toolbar"></div><div id="list"></div><div id="views"></div></div><script>
 const O = ${data};
 window.O = O; window.__olderPresses = 0; window.__linkClicks = 0; window.__lastSearch = null; window.__renders = 0;
+window.__composeOpens = 0; window.__composeCloses = 0; window.__wrongPresses = 0;
+// Gmail's own chrome: always on screen, and must never be pressed by the extension.
+for (const id of ['composeButton', 'draftsLink', 'chatClose']) {
+  document.getElementById(id).addEventListener('mousedown', () => { window.__wrongPresses++; });
+}
+function openCompose(subject) {
+  window.__composeOpens++;
+  const host = document.getElementById('composeHost');
+  host.innerHTML = '<div role="dialog" class="M9" aria-label="' + esc(subject || 'New Message') + '"><input name="subjectbox" value="' + esc(subject || '') + '"><div class="Am" contenteditable="true">draft text</div><img class="Ha" alt="" aria-label="Save &amp; close"></div>';
+  pressable(host.querySelector('.Ha'), () => { window.__composeCloses++; host.innerHTML = ''; });
+}
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const threadHash = id => 'FMfcg' + (String(id).replace(/[^A-Za-z0-9]/g, 'x') + 'Z').padEnd(27, '0');
 const allThreads = () => O.pages.flat();
@@ -86,10 +101,12 @@ function drawList(v) {
     const span = O.noIds ? '' : ' data-thread-id="#thread-f:' + esc(t.id) + '" data-legacy-thread-id="' + esc(t.id) + '"' + (t.lastId ? ' data-legacy-last-message-id="' + esc(t.lastId) + '"' : '');
     const unread = t.unread && !read.has(t.id) ? ' zE' : ' yO';
     const count = t.messages && t.messages.length > 1 ? '<span class="bx0">' + t.messages.length + '</span>' : '';
-    return '<tr class="zA' + unread + '" data-open="' + esc(t.opensAs || t.id) + '"><td><input type="checkbox"' + (t.ticked ? ' checked' : '') + '></td><td><span class="yP" email="' + esc(t.sender) + '">' + esc(t.senderName) + '</span>' + count + '</td><td><span class="bog"><span class="bqe"' + span + '>' + esc(t.subject) + '</span></span></td><td><span class="xW">' + esc(t.listDate || 'Aug 30') + '</span></td></tr>';
+    const who = t.draftOnly ? '<span class="boq">Draft</span>' : t.rowSender ? esc(t.rowSender) : esc(t.senderName);
+    return '<tr class="zA' + unread + '" data-open="' + esc(t.opensAs || t.id) + '"' + (t.draftOnly ? ' data-draft="1"' : '') + '><td><input type="checkbox"' + (t.ticked ? ' checked' : '') + '></td><td><span class="yP" email="' + esc(t.sender) + '">' + who + '</span>' + count + '</td><td><span class="bog"><span class="bqe"' + span + '>' + esc(t.subject) + '</span></span></td><td><span class="xW">' + esc(t.listDate || 'Aug 30') + '</span></td></tr>';
   }).join('') + '</tbody></table>';
   list.querySelectorAll('tr.zA').forEach(row => row.addEventListener('click', event => {
     if (event.target.tagName === 'INPUT') return;
+    if (row.dataset.draft) { openCompose(row.querySelector('.bog').textContent); return; }
     const now = view();
     location.hash = (now.page > 1 ? now.base + '/p' + now.page : now.base) + '/' + threadHash(row.dataset.open);
   }));
@@ -123,14 +140,24 @@ function drawThread(v) {
   const box = document.createElement('div');
   const messages = t.messages || [{ attachments: t.attachments, bodyHtml: t.bodyHtml, noBody: t.noBody }];
   const stack = t.collapseAfterFirst && messages.length > 2;
+  // Like Gmail: opened messages show their body; the rest are one-line headers until pressed.
+  const opened = new Set(t.collapsedMessages ? [messages.length - 1] : messages.map((_, i) => i));
   const permission = O.noIds ? '' : ' data-thread-perm-id="thread-f:' + esc(t.id) + '" data-legacy-thread-id="' + esc(t.id) + '"';
   const render = showAll => {
     const shown = stack && !showAll ? [messages[0], messages.at(-1)] : messages;
     const middle = stack && !showAll ? '<div class="kQ" role="button"><span class="adx">' + (messages.length - 2) + '</span></div>' : '';
-    const html = shown.map((m, i) => messageHtml(t, m, messages.indexOf(m))).join('');
+    const html = shown.map(m => {
+      const index = messages.indexOf(m);
+      if (opened.has(index)) return messageHtml(t, m, index);
+      return '<div role="listitem"><div class="kv" data-index="' + index + '"><span class="gD" email="' + esc(m.sender || t.sender) + '">' + esc(m.senderName || t.senderName) + '</span></div></div>';
+    }).join('');
     box.innerHTML = '<h2 class="hP"' + permission + '>' + esc(t.subject) + '</h2>' + (middle ? html.replace('</div></div>', '</div></div>' + middle) : html);
     const more = box.querySelector('.kQ');
     if (more) pressable(more, () => render(true));
+    box.querySelectorAll('.kv[data-index]').forEach(header => pressable(header, () => {
+      opened.add(Number(header.dataset.index));
+      setTimeout(() => render(true), 30);
+    }));
     box.querySelectorAll('.click-download').forEach(button => pressable(button, () => {
       const a = document.createElement('a');
       a.href = button.dataset.url;

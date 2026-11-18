@@ -20,6 +20,7 @@ const files = [
   "lib/filter-engine.js",
   "lib/gmail-adapter.js",
   "lib/gmail-date.js",
+  "lib/gmail-original.js",
   "lib/gmail-query.js",
   "lib/job-machine.js",
   "lib/job-store.js",
