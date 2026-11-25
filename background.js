@@ -10,8 +10,41 @@ function enableActionPanel() {
     .setPanelBehavior({ openPanelOnActionClick: true })
     .catch(() => {});
 }
-chrome.runtime.onInstalled.addListener(enableActionPanel);
-chrome.runtime.onStartup.addListener(enableActionPanel);
+
+function reconcileOrphanJobs(reason) {
+  if (typeof jobStore?.listJobs !== "function") return;
+  jobStore
+    .listJobs()
+    .then((jobs) =>
+      Promise.all(
+        jobs
+          .filter((job) => ACTIVE_STATES.includes(job.status))
+          .map((job) =>
+            jobStore.patchJob(job.id, {
+              status: "interrupted",
+              leaseExpiresAt: null,
+              lastError: reason,
+            }),
+          ),
+      ),
+    )
+    .catch((error) =>
+      console.error("[InboxFoundry] Could not reconcile active jobs", error),
+    );
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  enableActionPanel();
+  reconcileOrphanJobs(
+    "InboxFoundry was reloaded. Everything captured so far is kept. Resume to continue.",
+  );
+});
+chrome.runtime.onStartup.addListener(() => {
+  enableActionPanel();
+  reconcileOrphanJobs(
+    "Chrome was restarted. Everything captured so far is kept. Resume to continue.",
+  );
+});
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   jobStore
@@ -182,6 +215,29 @@ async function startDirectDownload(attachmentId) {
 }
 
 chrome.downloads.onChanged.addListener((delta) => {
+  const mime = delta.mime?.current;
+  if (mime && /text\/html/i.test(mime)) {
+    jobStore
+      .getByChromeId?.(delta.id)
+      ?.then((attachment) => {
+        if (!attachment || /\.html?$/i.test(attachment.fileName || "")) return;
+        chrome.downloads.cancel?.(delta.id, () => {
+          void chrome.runtime.lastError;
+          chrome.downloads.erase?.({ id: delta.id }, () => {
+            void chrome.runtime.lastError;
+          });
+        });
+        return jobStore.patchAttachment(attachment.id, {
+          state: "failed",
+          error:
+            "Gmail returned a web page instead of this file. It may be blocked by a virus warning, or you may be signed out.",
+          finishedAt: new Date().toISOString(),
+        });
+      })
+      .catch((error) =>
+        console.error("[InboxFoundry] Could not inspect download MIME", error),
+      );
+  }
   const patch = {};
   if (delta.state?.current) patch.state = delta.state.current;
   if (delta.error?.current) patch.error = delta.error.current;

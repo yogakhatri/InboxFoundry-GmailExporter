@@ -14,6 +14,7 @@ const {
 
 const CONSENT_KEY = "inboxFoundryPrivacyAcknowledgedV1";
 const CURRENT_JOB_KEY = "inboxFoundryCurrentJobId";
+const ACTIVE_EXPORT_KEY = "inboxFoundryActiveExport";
 const FORM_KEY = "inboxFoundryForm";
 const LARGE_SCAN_WARNING = 200;
 const SECONDS_PER_THREAD = 3;
@@ -25,6 +26,7 @@ const CONTENT_FILES = [
   "lib/gmail-adapter.js",
   "lib/filter-engine.js",
   "lib/gmail-original.js",
+  "lib/rfc822-parser.js",
   "content.js",
 ];
 const FORM_FIELD_IDS = [
@@ -44,6 +46,7 @@ const FORM_FIELD_IDS = [
   "inAnywhere",
   "incremental",
   "excludeUnsubscribe",
+  "keepUnreadWhenPossible",
   "includeTerms",
   "excludeTerms",
   "includeMode",
@@ -91,6 +94,9 @@ const FILE_STATE_LABELS = {
 };
 
 const $ = (id) => document.getElementById(id);
+const VIEW_ID =
+  globalThis.crypto?.randomUUID?.() ||
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 let consented = false;
 let currentJob = null;
 let shownJobKey = "";
@@ -98,11 +104,43 @@ let missedPings = 0;
 const fullTabMode = location.search.includes("view=review");
 let threadsById = new Map();
 let lastStage = "";
+let lastTotal = null;
+let hasGmailTab = true;
 let threadReview = null;
 let fileReview = null;
 let lastStatus = null;
 let exporting = false;
+let remoteExport = null;
 let pendingPassphrase = "";
+
+function isExportBusy() {
+  return (
+    exporting ||
+    !!(remoteExport && (!currentJob || remoteExport.jobId === currentJob.id))
+  );
+}
+
+let lastExportStamp = 0;
+async function setActiveExport(jobId, stage = "") {
+  if (!jobId) {
+    lastExportStamp = 0;
+    await chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
+    return;
+  }
+  const now = Date.now();
+  if (stage && now - lastExportStamp < 400) return;
+  lastExportStamp = now;
+  await chrome.storage.local
+    .set({
+      [ACTIVE_EXPORT_KEY]: {
+        jobId,
+        ownerViewId: VIEW_ID,
+        stage,
+        startedAt: now,
+      },
+    })
+    .catch(() => {});
+}
 
 // ---- Messages: stay on screen until dismissed or replaced, so an error can't vanish unread ----
 
@@ -131,16 +169,40 @@ function friendlyError(error) {
 
 // ---- Talking to Gmail ----
 
-async function activeGmailTab() {
-  // A full-tab review isn't beside Gmail, so any open Gmail tab will do.
-  if (fullTabMode)
-    return (
-      (await chrome.tabs.query({ url: "https://mail.google.com/*" }))[0] || null
-    );
+async function activeGmailTab(targetJob = currentJob) {
+  // A full-tab review isn't beside Gmail, so match the job's tab or account slot first.
+  if (fullTabMode) {
+    const tabs = await chrome.tabs.query({ url: "https://mail.google.com/*" });
+    if (targetJob?.ownerTabId != null) {
+      const exact = tabs.find((tab) => tab.id === targetJob.ownerTabId);
+      if (exact) return exact;
+    }
+    if (targetJob?.accountSlot != null) {
+      const slotMatch = tabs.find((tab) =>
+        tab.url?.includes(`/mail/u/${targetJob.accountSlot}/`),
+      );
+      if (slotMatch) return slotMatch;
+    }
+    return tabs.find((tab) => tab.active) || tabs[0] || null;
+  }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab?.id && tab.url?.startsWith("https://mail.google.com/")
     ? tab
     : null;
+}
+
+async function openOrFocusGmail() {
+  const existing = (
+    await chrome.tabs.query({ url: "https://mail.google.com/*" })
+  )[0];
+  if (existing?.id) {
+    await chrome.tabs.update(existing.id, { active: true });
+    if (existing.windowId != null)
+      await chrome.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+  } else {
+    await chrome.tabs.create({ url: "https://mail.google.com/" });
+  }
+  await tick();
 }
 
 async function requireGmailTab() {
@@ -239,6 +301,7 @@ function readConfig() {
       mode: $("scopeMode").value,
       gmailQuery: buildQuery(),
       incremental: $("incremental").checked,
+      keepUnreadWhenPossible: $("keepUnreadWhenPossible").checked,
       pacingMs: Number($("pacingMs").value),
       maxMatchedThreads: $("maxThreads").value,
       maxInspectedThreads: $("maxInspected").value,
@@ -256,9 +319,13 @@ function readConfig() {
       ruleScope: $("ruleScope").value,
       // Gmail searches whole conversations, so a date range only trims messages locally in this mode.
       dateFrom:
-        $("threadMode").value === "matching-messages" ? $("fAfter").value : "",
+        usesSearchFields() && $("threadMode").value === "matching-messages"
+          ? $("fAfter").value
+          : "",
       dateTo:
-        $("threadMode").value === "matching-messages" ? $("fBefore").value : "",
+        usesSearchFields() && $("threadMode").value === "matching-messages"
+          ? $("fBefore").value
+          : "",
       requireMatchingAttachment: intent === "attachments" && !!hasFileRules,
     },
     attachments: {
@@ -592,16 +659,50 @@ function selectedSaveMode() {
   );
 }
 
+function syncSaveModeUi() {
+  const canFolder = typeof window.showDirectoryPicker === "function";
+  $("saveModeFolderWrap").hidden = !canFolder;
+  $("saveModeFolder").disabled = !canFolder;
+  if (!canFolder && selectedSaveMode() === "folder") {
+    const zipRadio = document.querySelector('input[name="saveMode"][value="zip"]');
+    if (zipRadio) zipRadio.checked = true;
+  }
+  const mode = selectedSaveMode();
+  const manifest = document.querySelector('#formats input[value="manifest"]');
+  if (manifest) {
+    const alwaysIncluded = mode === "zip" || mode === "folder";
+    manifest.disabled = alwaysIncluded;
+    if (alwaysIncluded) manifest.checked = true;
+  }
+  const orig = document.querySelector('#formats input[value="original"]');
+  if (orig) orig.disabled = mode === "separate";
+}
+
 function updateSaveLine() {
+  syncSaveModeUi();
   if (!threadReview) return;
   const { threads, keptThreads, keptFiles } = saveCounts();
-  const zip = selectedSaveMode() === "zip";
+  const mode = selectedSaveMode();
+  const suffix =
+    mode === "zip"
+      ? " in one ZIP"
+      : mode === "folder"
+        ? " directly to a folder"
+        : "";
   $("saveLine").textContent =
-    `${keptThreads} of ${threads} conversation(s) and ${keptFiles} file(s) will be saved${zip ? " in one ZIP" : ""}.`;
-  $("save").textContent = zip ? "Save ZIP" : "Save";
-  $("saveSummary").textContent = zip
-    ? "One ZIP with everything"
-    : "Separate files";
+    `${keptThreads} of ${threads} conversation(s) and ${keptFiles} file(s) will be saved${suffix}.`;
+  $("save").textContent =
+    mode === "zip"
+      ? "Save ZIP"
+      : mode === "folder"
+        ? "Choose folder & save…"
+        : "Save";
+  $("saveSummary").textContent =
+    mode === "zip"
+      ? "One ZIP with everything"
+      : mode === "folder"
+        ? "Direct to a chosen folder"
+        : "Separate files";
 }
 
 function showView(view) {
@@ -674,6 +775,7 @@ function renderWarnings(job, counts) {
 async function renderJob() {
   const job = currentJob;
   const active = jobMachine.isActive(job);
+  const busyExport = isExportBusy();
   const counters = job?.counters;
   $("jobState").textContent = job
     ? STATE_LABELS[job.status] || job.status
@@ -683,16 +785,30 @@ async function renderJob() {
   $("rejected").textContent =
     (counters?.rejected ?? 0) + (counters?.unchanged ?? 0);
   $("failedThreads").textContent = counters?.failed ?? 0;
-  $("start").disabled = !consented || active || exporting;
-  $("startEverything").disabled = !consented || active || exporting;
+  $("start").disabled = !consented || active || busyExport;
+  $("startEverything").disabled = !consented || active || busyExport;
   $("stop").disabled = !active;
   const scanDone = !!job?.scanFinishedAt && job.phase === "download";
   $("resume").disabled =
-    !job || active || exporting || scanDone || !jobMachine.isResumable(job);
-  $("save").disabled = !job || active || exporting || job.status === "draft";
+    !job || active || busyExport || scanDone || !jobMachine.isResumable(job);
+  $("save").disabled = !job || active || busyExport || job.status === "draft";
   $("tabReview").disabled = !job || active;
+  const showOpenGmail = !hasGmailTab && !active && !busyExport;
+  const showRaiseLimit =
+    !!job &&
+    !active &&
+    !busyExport &&
+    job.status === "stopped" &&
+    job.stopReason === "limit" &&
+    ((job.partialReasons || []).includes("limit-matched") ||
+      (job.partialReasons || []).includes("limit-inspected"));
   if (!job) {
     $("warnings").hidden = true;
+    $("progressBarWrap").hidden = true;
+    $("openGmail").hidden = !showOpenGmail;
+    $("quickRaiseResume").hidden = true;
+    $("quickRetryFiles").hidden = true;
+    $("quickActions").hidden = !showOpenGmail;
     showView("search");
     return;
   }
@@ -709,10 +825,27 @@ async function renderJob() {
   lastStatus = job.status;
   const counts = await store.attachmentCounts(job.id);
   $("filesDone").textContent = counts.complete;
-  const problems = counts.failed + counts.interrupted;
+  const problems = counts.failed + counts.interrupted + (active ? 0 : counts.pending);
   $("filesProblem").textContent = problems;
-  $("retryFailed").disabled = active || exporting || !problems;
-  $("deleteBatch").disabled = active || exporting;
+  $("retryFailed").disabled = active || busyExport || !problems;
+  $("deleteBatch").disabled = active || busyExport;
+  const showRetryFiles = !active && !busyExport && problems > 0;
+  $("openGmail").hidden = !showOpenGmail;
+  $("quickRaiseResume").hidden = !showRaiseLimit;
+  $("quickRetryFiles").hidden = !showRetryFiles;
+  if (showRetryFiles)
+    $("quickRetryFiles").textContent = `Retry ${problems} pending/failed file(s)`;
+  $("quickActions").hidden = !(showOpenGmail || showRaiseLimit || showRetryFiles);
+  if (active && job.phase === "scan" && lastTotal > 0) {
+    const pct = Math.min(
+      100,
+      Math.max(2, Math.round(((counters?.inspected || 0) / lastTotal) * 100)),
+    );
+    $("progressBar").style.width = `${pct}%`;
+    $("progressBarWrap").hidden = false;
+  } else {
+    $("progressBarWrap").hidden = true;
+  }
   $("reviewTitle").textContent = job.name;
   $("reviewSummary").textContent =
     `${counters.matched} conversation(s) matched from ${counters.inspected} opened.${job.savedAt ? ` Last saved ${new Date(job.savedAt).toLocaleString()}.` : ""}`;
@@ -748,6 +881,7 @@ async function checkActiveJob() {
   if (status?.ok && status.running && status.jobId === job.id) {
     missedPings = 0;
     lastStage = status.stage;
+    if (status.total) lastTotal = status.total;
     if (status.hidden)
       lastStage +=
         " (this Gmail tab is in the background, so it may run slowly)";
@@ -768,34 +902,42 @@ async function checkActiveJob() {
 }
 
 async function tick() {
+  hasGmailTab = !!(await activeGmailTab().catch(() => null));
   if (currentJob) {
     await checkActiveJob();
     currentJob = await store.getJob(currentJob.id);
     if (!currentJob) shownJobKey = "";
   }
+  const busyExport = isExportBusy();
   if (currentJob) {
     const active = jobMachine.isActive(currentJob);
     if (active) {
       const { inspected = 0 } = currentJob.counters;
       const started = Date.parse(currentJob.startedAt || currentJob.createdAt);
       const minutes = Math.max(1 / 60, (Date.now() - started) / 60000);
-      $("rate").textContent =
-        currentJob.phase === "scan"
-          ? `${(inspected / minutes).toFixed(1)} conversations a minute`
-          : "";
+      const perMin = inspected / minutes;
+      let rateText = `${perMin.toFixed(1)} conversations a minute`;
+      if (lastTotal > 0 && inspected > 0 && perMin > 0) {
+        const remaining = Math.max(0, lastTotal - inspected);
+        const eta = Math.ceil(remaining / perMin);
+        rateText = `${inspected} of ~${lastTotal} · ${perMin.toFixed(1)}/min${eta ? ` · ~${eta} min left` : ""}`;
+      }
+      $("rate").textContent = currentJob.phase === "scan" ? rateText : "";
     } else {
+      lastTotal = null;
       $("rate").textContent = "";
     }
     if (!exporting) {
       $("status").textContent = active
         ? lastStage || "Working…"
-        : statusSentence(currentJob);
+        : remoteExport && remoteExport.jobId === currentJob.id
+          ? remoteExport.stage || "Saving in another window…"
+          : statusSentence(currentJob);
     }
-    if (!active && currentJob.pendingExport && !exporting)
+    if (!active && currentJob.pendingExport && !busyExport)
       await continueExport();
   } else if (!exporting) {
-    const tab = await activeGmailTab();
-    $("status").textContent = tab
+    $("status").textContent = hasGmailTab
       ? "Ready"
       : "Open Gmail in this window to begin";
     $("rate").textContent = "";
@@ -961,6 +1103,66 @@ async function resumeScan() {
   await tick();
 }
 
+async function quickRaiseAndResume() {
+  if (!currentJob) return;
+  const source = currentJob.config?.source || {};
+  if (currentJob.partialReasons?.includes("limit-matched")) {
+    const base = Number(source.maxMatchedThreads) || 1000;
+    $("maxThreads").value = String(base + (base >= 100000 ? 100000 : 1000));
+  }
+  if (currentJob.partialReasons?.includes("limit-inspected")) {
+    const base = Number(source.maxInspectedThreads) || 1000;
+    $("maxInspected").value = String(base + (base >= 100000 ? 100000 : 1000));
+  }
+  refreshFormHints();
+  await resumeScan();
+}
+
+function clearFilters() {
+  for (const id of [
+    "fFrom",
+    "fTo",
+    "fSubject",
+    "fKeywords",
+    "fAfter",
+    "fBefore",
+    "fLabel",
+    "fFilename",
+    "customQuery",
+    "largerMb",
+    "smallerMb",
+    "includeTerms",
+    "excludeTerms",
+    "filenameExclude",
+    "customExtensions",
+    "minMb",
+    "maxMb",
+  ]) {
+    $(id).value = "";
+  }
+  $("fFileType").value = "all";
+  $("scopeMode").value = "current-view";
+  $("includeMode").value = "any";
+  $("matchType").value = "contains";
+  $("threadMode").value = "whole-thread";
+  $("ruleScope").value = "single-message";
+  for (const id of [
+    "inAnywhere",
+    "incremental",
+    "excludeUnsubscribe",
+    "keepUnreadWhenPossible",
+    "wholeWord",
+    "caseSensitive",
+  ]) {
+    $(id).checked = false;
+  }
+  const both = document.querySelector('input[name="intent"][value="both"]');
+  if (both) both.checked = true;
+  $("previewResult").hidden = true;
+  refreshFormHints();
+  notice("Search filters cleared.", "info");
+}
+
 async function stopJob() {
   if (currentJob?.ownerTabId == null) return;
   await command("STOP", {}, currentJob.ownerTabId);
@@ -1087,6 +1289,7 @@ async function recordExportedMail(job) {
 
 async function runExports(job, formats, passphrase) {
   exporting = true;
+  await setActiveExport(job.id, "Preparing your files…");
   try {
     $("status").textContent = "Preparing your files…";
     await renderJob();
@@ -1097,6 +1300,7 @@ async function runExports(job, formats, passphrase) {
       version: chrome.runtime.getManifest().version,
       onProgress: (text) => {
         $("status").textContent = text;
+        setActiveExport(job.id, text);
       },
     });
     const output = passphrase
@@ -1104,6 +1308,7 @@ async function runExports(job, formats, passphrase) {
       : files;
     for (const file of output) {
       $("status").textContent = `Saving ${file.name}…`;
+      await setActiveExport(job.id, `Saving ${file.name}…`);
       await saveBlob(fresh, file);
     }
     await recordExportedMail(fresh);
@@ -1134,6 +1339,7 @@ async function runExports(job, formats, passphrase) {
     );
   } finally {
     exporting = false;
+    await setActiveExport(null);
     currentJob = await store.getJob(job.id);
   }
 }
@@ -1164,7 +1370,9 @@ async function originalFetchOptions(job) {
 /** The default save: everything selected, in one file. */
 async function runBundle(job, formats, passphrase) {
   exporting = true;
+  await setActiveExport(job.id, "Preparing your ZIP…");
   let queued = [];
+  let tabForQueue = null;
   try {
     $("status").textContent = "Preparing your ZIP…";
     await renderJob();
@@ -1175,9 +1383,11 @@ async function runBundle(job, formats, passphrase) {
     const result = await exporter.buildBundle(fresh, formats, {
       ...originalOptions,
       store,
+      deferCommit: true,
       version: chrome.runtime.getManifest().version,
       onProgress: (text) => {
         $("status").textContent = text;
+        setActiveExport(job.id, text);
       },
     });
     queued = result.queued;
@@ -1186,16 +1396,19 @@ async function runBundle(job, formats, passphrase) {
       : result.files;
     for (const file of output) {
       $("status").textContent = `Saving ${file.name}…`;
+      await setActiveExport(job.id, `Saving ${file.name}…`);
       await saveBlob(fresh, {
         ...file,
         path: exporter.bundlePathFor(fresh, file.name),
       });
     }
+    await result.commit?.();
     await recordExportedMail(fresh);
     await store.patchJob(job.id, {
       savedAt: new Date().toISOString(),
       pendingExport: null,
     });
+    if (queued.length) tabForQueue = await activeGmailTab();
     const where = exporter.bundlePathFor(fresh, output[0].name);
     const parts = [
       `Saved to Downloads/${where}${output.length > 1 ? ` and ${output.length - 1} more part(s)` : ""}.`,
@@ -1212,26 +1425,105 @@ async function runBundle(job, formats, passphrase) {
           : `All ${total} original emails were saved, with their attachments inside.`,
       );
     }
-    if (queued.length)
+    if (queued.length) {
       parts.push(
-        `${queued.length} file(s) couldn't go in the ZIP, so they're being saved separately. They're listed in attachments.csv.`,
+        tabForQueue
+          ? `${queued.length} file(s) couldn't go in the ZIP, so they're being saved separately. They're listed in attachments.csv.`
+          : `${queued.length} file(s) couldn't go in the ZIP. Open Gmail and click Retry to save them separately.`,
       );
+    }
     notice(
       parts.join(" "),
       result.isPartial || queued.length ? "error" : "info",
     );
   } finally {
     exporting = false;
+    await setActiveExport(null);
     currentJob = await store.getJob(job.id);
     shownJobKey = "";
   }
-  if (queued.length) {
-    const tab = await activeGmailTab();
-    if (!tab)
-      throw new Error(
-        `${queued.length} file(s) couldn't go in the ZIP. Open Gmail and press "Retry failed files" to save them separately.`,
+  if (queued.length && tabForQueue) {
+    await command("START_DOWNLOADS", { jobId: job.id }, tabForQueue.id);
+    lastStage = "Saving the remaining files…";
+    missedPings = 0;
+    currentJob = await store.getJob(job.id);
+  }
+}
+
+async function runDirectoryExport(job, formats) {
+  if (typeof window.showDirectoryPicker !== "function") {
+    throw new Error(
+      "Saving directly to a folder is not supported in this browser. Choose One ZIP instead.",
+    );
+  }
+  let dirHandle;
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    throw error;
+  }
+  exporting = true;
+  await setActiveExport(job.id, "Preparing folder export…");
+  let queued = [];
+  let tabForQueue = null;
+  try {
+    $("status").textContent = "Writing files directly to folder…";
+    await renderJob();
+    const fresh = await store.getJob(job.id);
+    const originalOptions = formats.includes("original")
+      ? await originalFetchOptions(fresh)
+      : {};
+    const result = await exporter.buildToDirectory(fresh, formats, dirHandle, {
+      ...originalOptions,
+      store,
+      deferCommit: true,
+      version: chrome.runtime.getManifest().version,
+      onProgress: (text) => {
+        $("status").textContent = text;
+        setActiveExport(job.id, text);
+      },
+    });
+    queued = result.queued;
+    await result.commit?.();
+    await recordExportedMail(fresh);
+    await store.patchJob(job.id, {
+      savedAt: new Date().toISOString(),
+      pendingExport: null,
+    });
+    if (queued.length) tabForQueue = await activeGmailTab();
+    const parts = [`Saved to folder "${result.directoryName}".`];
+    if (result.isPartial)
+      parts.push(
+        "This batch is marked partial; the reasons are listed above and in the files.",
       );
-    await command("START_DOWNLOADS", { jobId: job.id }, tab.id);
+    if (result.originals?.total) {
+      const { fetched, rebuilt, total } = result.originals;
+      parts.push(
+        rebuilt
+          ? `${fetched} of ${total} original emails were saved as stored by Gmail; ${rebuilt} were rebuilt from the page.`
+          : `All ${total} original emails were saved.`,
+      );
+    }
+    if (queued.length) {
+      parts.push(
+        tabForQueue
+          ? `${queued.length} file(s) couldn't stream directly, so they're being saved to Downloads.`
+          : `${queued.length} file(s) couldn't stream directly. Open Gmail and click Retry to save them.`,
+      );
+    }
+    notice(
+      parts.join(" "),
+      result.isPartial || queued.length ? "error" : "info",
+    );
+  } finally {
+    exporting = false;
+    await setActiveExport(null);
+    currentJob = await store.getJob(job.id);
+    shownJobKey = "";
+  }
+  if (queued.length && tabForQueue) {
+    await command("START_DOWNLOADS", { jobId: job.id }, tabForQueue.id);
     lastStage = "Saving the remaining files…";
     missedPings = 0;
     currentJob = await store.getJob(job.id);
@@ -1278,7 +1570,29 @@ async function save() {
   const passphrase = encrypted ? $("encryptionPassphrase").value : "";
   if (encrypted && passphrase.length < 10)
     throw new Error("Use an encryption passphrase of at least 10 characters.");
-  if (selectedSaveMode() === "zip") {
+  const mode = selectedSaveMode();
+  if (mode === "folder") {
+    if (encrypted)
+      throw new Error(
+        "Folder export writes unencrypted files. Choose One ZIP to encrypt, or untick Encrypt.",
+      );
+    const { keptThreads, keptFiles } = saveCounts();
+    if (
+      !keptFiles &&
+      (!keptThreads ||
+        !formats.filter((format) => format !== "manifest").length)
+    )
+      throw new Error("Nothing to save: tick some conversations or files.");
+    await store.updateAttachments(job.id, (file) =>
+      file.state === "pending" && !file.selected
+        ? { state: "discovered" }
+        : null,
+    );
+    await runDirectoryExport(job, formats);
+    await tick();
+    return;
+  }
+  if (mode === "zip") {
     const { keptThreads, keptFiles } = saveCounts();
     if (
       !keptFiles &&
@@ -1334,7 +1648,8 @@ async function retryFailed() {
   const job = currentJob;
   const rows = [];
   for await (const file of store.iterateAttachments(job.id))
-    if (["failed", "interrupted"].includes(file.state)) rows.push(file);
+    if (["failed", "interrupted", "pending"].includes(file.state))
+      rows.push(file);
   let resumed = 0;
   for (const file of rows) {
     if (file.state === "interrupted" && Number.isInteger(file.downloadId)) {
@@ -1593,6 +1908,10 @@ function wire() {
   $("resume").addEventListener("click", guarded(resumeScan));
   $("stop").addEventListener("click", guarded(stopJob));
   $("preview").addEventListener("click", guarded(previewThread));
+  $("clearFilters").addEventListener("click", guarded(clearFilters));
+  $("openGmail").addEventListener("click", guarded(openOrFocusGmail));
+  $("quickRaiseResume").addEventListener("click", guarded(quickRaiseAndResume));
+  $("quickRetryFiles").addEventListener("click", guarded(retryFailed));
   $("save").addEventListener("click", guarded(save));
   $("retryFailed").addEventListener("click", guarded(retryFailed));
   $("deleteBatch").addEventListener("click", guarded(deleteBatch));
@@ -1701,18 +2020,52 @@ function wire() {
     }),
   );
   $("decryptFile").addEventListener("change", guarded(decrypt));
+  chrome.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (ACTIVE_EXPORT_KEY in changes) {
+      const next = changes[ACTIVE_EXPORT_KEY].newValue;
+      const wasRemote = !!remoteExport;
+      remoteExport = next && next.ownerViewId !== VIEW_ID ? next : null;
+      if (wasRemote && !remoteExport && currentJob) {
+        shownJobKey = "";
+        tick().catch(() => {});
+      } else {
+        renderJob().catch(() => {});
+      }
+    }
+    if (CURRENT_JOB_KEY in changes) {
+      const nextId = changes[CURRENT_JOB_KEY].newValue;
+      if (nextId && nextId !== currentJob?.id && !exporting) {
+        store.getJob(nextId).then((job) => {
+          currentJob = job || null;
+          shownJobKey = "";
+          tick().catch(() => {});
+        });
+      }
+    }
+  });
 }
 
 async function init() {
   $("version").textContent = `v${chrome.runtime.getManifest().version}`;
   buildReviewLists();
   wire();
+  syncSaveModeUi();
   if (fullTabMode) document.body.classList.add("full-tab");
   const stored = await chrome.storage.local.get([
     CONSENT_KEY,
     CURRENT_JOB_KEY,
+    ACTIVE_EXPORT_KEY,
     FORM_KEY,
   ]);
+  const activeExport = stored[ACTIVE_EXPORT_KEY];
+  if (
+    activeExport &&
+    activeExport.ownerViewId !== VIEW_ID &&
+    Date.now() - Number(activeExport.startedAt || 0) < 30 * 60 * 1000
+  ) {
+    remoteExport = activeExport;
+  }
   consented = stored[CONSENT_KEY] === true;
   $("consent").hidden = consented;
   writeForm(stored[FORM_KEY]);

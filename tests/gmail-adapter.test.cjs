@@ -30,6 +30,17 @@ test("parseView separates the list from page and open conversation", () => {
     base: "#label/Work%2FClients",
     page: 2,
   });
+  assert.deepEqual(adapter.parseView("#label/clients/important_invoices"), {
+    base: "#label/clients/important_invoices",
+    page: 1,
+  });
+  assert.deepEqual(
+    adapter.parseView(`#label/clients/important_invoices/p2/${thread}`),
+    {
+      base: "#label/clients/important_invoices",
+      page: 2,
+    },
+  );
   assert.deepEqual(adapter.parseView("#search/p2"), {
     base: "#search/p2",
     page: 1,
@@ -626,4 +637,51 @@ test("returnToList falls back to sidebar link when back button is not available"
   } finally {
     Date.now = origNow;
   }
+});
+
+test("accountEmail reads title or non-body DOM, and Reading Pane stays put when hash matches list", async () => {
+  let historyCalled = false;
+  const mockDoc = {
+    title: "Inbox (2) - Gmail",
+    querySelectorAll: (sel) => {
+      if (sel.includes("a[aria-label")) {
+        return [
+          {
+            closest: () => ({}),
+            getAttribute: (n) =>
+              n === "aria-label" ? "Evil <attacker@evil.test>" : null,
+          },
+          {
+            closest: () => null,
+            getAttribute: (n) =>
+              n === "aria-label" ? "Google Account: User (real@company.test)" : null,
+          },
+        ];
+      }
+      if (sel.includes("h2.hP")) return [{ getClientRects: () => [{}] }];
+      if (sel.includes("tr.zA"))
+        return [
+          {
+            getClientRects: () => [{}],
+            matches: () => false,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+          },
+        ];
+      return [];
+    },
+  };
+  const inst = adapter.create({
+    documentRef: mockDoc,
+    locationRef: { hash: "#inbox" },
+    historyRef: {
+      back: () => {
+        historyCalled = true;
+      },
+    },
+    sleep: () => Promise.resolve(),
+  });
+  assert.equal(inst.accountEmail(), "real@company.test");
+  assert.equal(await inst.returnToList("#inbox"), true);
+  assert.equal(historyCalled, false);
 });

@@ -34,6 +34,7 @@ Each message has `index`, `messageId` (optional), `from`, `fromName` (optional),
 
 - Text is compressed with Deflate. Files that are already compressed, such as PDF, images, and Office documents, are stored as they are. Names are UTF-8.
 - A batch stops growing a ZIP at 2 GB or 60,000 entries and continues in `<batch name> part N.zip`, each with its own checksums. Links in `emails.html` reach only files in the same part.
+- **Direct to folder:** streams the exact same directory tree (`emails.*`, `attachments/`, `originals/`, `README.txt`, `CHECKSUMS.sha256`) directly into a user-selected folder without ZIP size limits.
 - A file that can't be fetched goes to the Downloads folder separately. Its row in `attachments.csv` explains why.
 
 ## Original emails (`originals/`)

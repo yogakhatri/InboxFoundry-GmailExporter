@@ -214,3 +214,89 @@ test("the filename listener exists only while a click route is open", async () =
     true,
   );
 });
+
+test("startup reconciles orphaned active jobs and cancels HTML disguised direct downloads", async () => {
+  const patched = [];
+  const canceled = [];
+  const erased = [];
+  const listeners = {
+    message: [],
+    created: [],
+    filename: [],
+    changed: [],
+    erased: [],
+    installed: [],
+    startup: [],
+  };
+  const attachments = new Map([
+    ["a", { ...file, state: "in_progress", downloadId: 77 }],
+  ]);
+  const chrome = {
+    runtime: {
+      id: "ext",
+      lastError: null,
+      onInstalled: hook(listeners.installed),
+      onStartup: hook(listeners.startup),
+      onMessage: hook(listeners.message),
+    },
+    sidePanel: { setPanelBehavior: async () => {} },
+    tabs: { onRemoved: hook([]) },
+    downloads: {
+      download(_opts, cb) {
+        cb(77);
+      },
+      cancel(id, cb) {
+        canceled.push(id);
+        cb?.();
+      },
+      erase(q, cb) {
+        erased.push(q.id);
+        cb?.();
+      },
+      onCreated: hook(listeners.created),
+      onChanged: hook(listeners.changed),
+      onErased: hook(listeners.erased),
+      onDeterminingFilename: hook(listeners.filename),
+    },
+  };
+  const jobStore = {
+    listJobs: async () => [
+      { id: "j1", status: "running" },
+      { id: "j2", status: "ready" },
+    ],
+    patchJob: async (id, patch) => patched.push({ id, patch }),
+    getByChromeId: async (downloadId) =>
+      [...attachments.values()].find((item) => item.downloadId === downloadId) ||
+      null,
+    patchAttachment: async (id, patch) =>
+      attachments.set(id, { ...attachments.get(id), ...patch }),
+    patchByChromeId: async () => null,
+  };
+  const context = vm.createContext({
+    chrome,
+    console: { ...console, error() {} },
+    URL,
+    Date,
+    Math,
+    Map,
+    Number,
+    String,
+    Promise,
+    crypto: globalThis.crypto,
+    setTimeout,
+    importScripts() {},
+    InboxFoundry: { jobStore, pathSafety, gmailAdapter },
+  });
+  vm.runInContext(source, context);
+  listeners.startup[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(patched.length, 1);
+  assert.equal(patched[0].id, "j1");
+  assert.equal(patched[0].patch.status, "interrupted");
+
+  listeners.changed[0]({ id: 77, mime: { current: "text/html" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(canceled, [77]);
+  assert.deepEqual(erased, [77]);
+  assert.equal(attachments.get("a").state, "failed");
+});

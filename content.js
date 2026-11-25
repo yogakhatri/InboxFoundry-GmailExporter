@@ -13,6 +13,7 @@
     gmailDate,
     filterEngine,
     gmailOriginal,
+    rfc822,
   } = globalThis.InboxFoundry;
   const CONSENT_KEY = "inboxFoundryPrivacyAcknowledgedV1";
   const BATCH_COUNTER_KEY = "inboxFoundryNextBatchNumber";
@@ -37,6 +38,7 @@
     attachmentSeq: 0,
     page: 1,
     tabId: null,
+    totalEstimate: null,
   };
 
   function backgroundSleep(ms) {
@@ -100,9 +102,7 @@
 
   const accountSlot = () =>
     location.pathname.match(/\/mail\/u\/(\d+)/)?.[1] || "0";
-  const accountEmail = () =>
-    document.title.match(/[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i)?.[0]?.toLowerCase() ||
-    "";
+  const accountEmail = () => gmail.accountEmail();
   const currentBase = () => gmailAdapter.parseView(location.hash).base;
   /** The hash of the list page behind any open conversation. */
   function currentListHash() {
@@ -200,7 +200,11 @@
         const { attachment } = item;
         let fileState = "discovered";
         if (rules.action === "none") fileState = "skipped";
-        else if (!attachment.url && !attachment.canClick)
+        else if (
+          !attachment.url &&
+          !attachment.canClick &&
+          !attachment.fromRfc822
+        )
           fileState = "unavailable";
         const clutter = item.reasons.some((reason) =>
           ["tiny-image", "common-clutter-name"].includes(reason),
@@ -222,6 +226,7 @@
           fileName: attachment.fileName,
           sizeBytes: attachment.sizeBytes ?? null,
           url: attachment.url,
+          fromRfc822: !!attachment.fromRfc822,
           driveLink: !!attachment.driveLink,
           classification: item.classification,
           matched: item.matched,
@@ -252,31 +257,7 @@
     for (const key of keys) if (key) state.done.add(key);
   }
 
-  /** Returns 'matched', 'rejected', 'unchanged', or 'duplicate'. Throws if the conversation can't be captured. */
-  async function captureOpenThread(rowInfo) {
-    state.stage = "Reading the conversation…";
-    await gmail.expandThread(rowInfo?.countHint);
-    let view = gmail.extractThread();
-    if (!view.messages.length) {
-      await sleep(1200);
-      await gmail.expandThread(rowInfo?.countHint);
-      view = gmail.extractThread();
-    }
-    if (!view.messages.length)
-      throw new Error("No message body could be read from this conversation.");
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (
-        view.messagesNotExpanded === 0 &&
-        (!rowInfo?.countHint || view.messages.length >= rowInfo.countHint)
-      ) {
-        break;
-      }
-      await sleep(800 + attempt * 400);
-      await gmail.expandThread(rowInfo?.countHint);
-      view = gmail.extractThread();
-    }
-
+  async function persistCapturedView(rowInfo, view, options = {}) {
     const strongRowKey = rowInfo?.strong ? rowInfo.key : null;
     if (view.threadId && state.done.has(view.threadId)) {
       markDone(rowInfo?.key);
@@ -309,7 +290,7 @@
       failedBefore && rowInfo.key !== identity.key
         ? `${state.job.id}:${rowInfo.key}`
         : undefined;
-    if (rowInfo?.unread) counters.unread++;
+    if (rowInfo?.unread && !options.keptUnread) counters.unread++;
 
     const lastMessageId = view.messages.at(-1).messageId;
     const previous =
@@ -481,6 +462,10 @@
           record,
           // Kept even when IDs are left out of the export, so original messages can still be fetched.
           sourceMessageIds: kept.map((message) => message.messageId || null),
+          originalRfc822:
+            !output.redactAddresses && view.originalRfc822
+              ? view.originalRfc822
+              : undefined,
         },
         attachments,
       },
@@ -493,6 +478,103 @@
       ...sessionKeyPatch(),
     });
     return "matched";
+  }
+
+  /** Returns 'matched', 'rejected', 'unchanged', or 'duplicate'. Throws if the conversation can't be captured. */
+  async function captureOpenThread(rowInfo) {
+    state.stage = "Reading the conversation…";
+    await gmail.expandThread(rowInfo?.countHint);
+    let view = gmail.extractThread();
+    if (!view.messages.length) {
+      await sleep(1200);
+      await gmail.expandThread(rowInfo?.countHint);
+      view = gmail.extractThread();
+    }
+    if (!view.messages.length)
+      throw new Error("No message body could be read from this conversation.");
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (
+        view.messagesNotExpanded === 0 &&
+        (!rowInfo?.countHint || view.messages.length >= rowInfo.countHint)
+      ) {
+        break;
+      }
+      await sleep(800 + attempt * 400);
+      await gmail.expandThread(rowInfo?.countHint);
+      view = gmail.extractThread();
+    }
+    return persistCapturedView(rowInfo, view);
+  }
+
+  /** Attempts to capture single-message threads via Gmail's original source without changing read state. */
+  async function tryCaptureDirectOriginal(rowInfo) {
+    if (!state.config.source?.keepUnreadWhenPossible || !rfc822) return false;
+    if (rowInfo?.isDraft || rowInfo?.countHint) return false;
+    const candidateId =
+      rowInfo?.lastMessageId || (rowInfo?.strong ? rowInfo.key : null);
+    if (!candidateId) return false;
+    const urls = gmailOriginal.originalUrls(candidateId, {
+      accountSlot: state.job.accountSlot,
+      ik: state.job.gmailIk || gmailOriginal.findIk(document) || "",
+      sourceUrl: location.href,
+    });
+    if (!urls.length) return false;
+    state.stage = `Reading original ${state.job.counters.inspected + 1} without opening…`;
+    for (const url of urls) {
+      try {
+        const response = await fetch(url, {
+          credentials: "same-origin",
+          redirect: "follow",
+        });
+        if (!response.ok) continue;
+        const type = response.headers.get("content-type") || "";
+        const body = await response.text();
+        const raw = /text\/html/i.test(type)
+          ? gmailOriginal.rawFromShowOriginalPage(body)
+          : body;
+        if (!raw || !gmailOriginal.looksLikeRfc822(raw)) continue;
+        const parsed = rfc822.parseMessage(raw, { includeBytes: false });
+        if (!parsed.from && !parsed.bodyTextRaw && !parsed.subject) continue;
+        if (state.config.output.redactAddresses && parsed.attachments.length)
+          return false;
+        const resolved = parsed.dateIso
+          ? { iso: parsed.dateIso, source: parsed.dateSource }
+          : gmailDate.resolve(parsed.date, candidateId, [
+              document.documentElement?.lang,
+              globalThis.navigator?.language,
+            ]);
+        const view = {
+          threadId: rowInfo.strong ? rowInfo.key : candidateId,
+          subject: parsed.subject || rowInfo.subject || "",
+          url: state.job.sourceUrl,
+          messagesNotExpanded: 0,
+          originalRfc822: gmailOriginal.toCrlf(raw),
+          messages: [
+            {
+              index: 1,
+              messageId: candidateId,
+              from: parsed.from,
+              fromName: parsed.fromName,
+              recipients: parsed.recipients,
+              date: parsed.date,
+              dateIso: resolved.iso,
+              dateSource: resolved.source,
+              rawHeaderText: parsed.rawHeaderText,
+              bodyTextRaw: parsed.bodyTextRaw,
+              bodyHtmlRaw: parsed.bodyHtmlRaw,
+              attachments: parsed.attachments,
+              clipped: false,
+            },
+          ],
+        };
+        await persistCapturedView(rowInfo, view, { keptUnread: true });
+        return true;
+      } catch {
+        // Fall through to next candidate or normal open.
+      }
+    }
+    return false;
   }
 
   async function recordFailure(rowInfo, error) {
@@ -531,9 +613,13 @@
   async function recordSkippedRow(rowInfo, reason) {
     const key = rowInfo?.key || `skip-${Date.now()}`;
     const seq = state.seq++;
-    const subject =
-      rowInfo?.subject || (reason === "gmail-draft" ? "Draft" : "Unsubscribe");
-    const from = rowInfo?.sender || "";
+    const scrub = state.config.output.redactAddresses
+      ? redact
+      : (value) => value;
+    const subject = scrub(
+      rowInfo?.subject || (reason === "gmail-draft" ? "Draft" : "Unsubscribe"),
+    );
+    const from = scrub(rowInfo?.sender || "");
     await request("PUT_THREAD_BUNDLE", {
       bundle: {
         thread: {
@@ -585,6 +671,9 @@
     if (rowInfo?.isStandaloneDraft) {
       state.stage = "Skipping a draft…";
       await recordSkippedRow(rowInfo, "gmail-draft");
+      return true;
+    }
+    if (await tryCaptureDirectOriginal(rowInfo)) {
       return true;
     }
     state.stage = `Opening conversation ${state.job.counters.inspected + 1}…`;
@@ -700,7 +789,39 @@
       state.job.partialReasons = [...state.job.partialReasons, reason];
   }
 
-  function nextUnprocessedRow(rows) {
+  async function recordFastUnchangedRow(row) {
+    const seq = state.seq++;
+    const entry = state.ledger.get(row.key);
+    const counters = {
+      ...state.job.counters,
+      unchanged: state.job.counters.unchanged + 1,
+    };
+    const scrub = state.config.output.redactAddresses
+      ? redact
+      : (value) => value;
+    await request("PUT_THREAD_BUNDLE", {
+      bundle: {
+        thread: {
+          id: `${state.job.id}:${row.key}`,
+          jobId: state.job.id,
+          seq,
+          threadKey: row.key,
+          rowKey: row.key,
+          outcome: "unchanged",
+          subject: scrub(row.subject || ""),
+          from: scrub(row.sender || ""),
+          messageCount: entry?.messageCount ?? null,
+          lastMessageId: row.lastMessageId,
+          reasons: ["already-exported"],
+          wasUnread: !!row.unread,
+        },
+      },
+    });
+    markDone(row.key);
+    await saveJob({ counters, nextSeq: state.seq });
+  }
+
+  async function nextUnprocessedRow(rows) {
     const { mode, selectedThreadKeys, incremental } = state.config.source;
     for (const row of rows) {
       if (state.done.has(row.key)) continue;
@@ -712,11 +833,7 @@
         row.lastMessageId &&
         state.ledger.get(row.key)?.lastMessageId === row.lastMessageId
       ) {
-        markDone(row.key);
-        state.job.counters = {
-          ...state.job.counters,
-          unchanged: state.job.counters.unchanged + 1,
-        };
+        await recordFastUnchangedRow(row);
         continue;
       }
       return row;
@@ -770,6 +887,8 @@
         );
 
       state.page = gmailAdapter.parseView(location.hash).page;
+      const rangeNow = gmail.paginationRange();
+      if (rangeNow?.total) state.totalEstimate = rangeNow.total;
       let hasRows = await gmail.waitForRows(sawRows ? 15000 : 8000);
       if (!hasRows && gmail.isThreadOpen()) {
         await gmail.returnToList(targetListHash);
@@ -784,7 +903,7 @@
         return "finished";
       }
       const row = hasRows
-        ? nextUnprocessedRow(gmail.listRows(state.page))
+        ? await nextUnprocessedRow(gmail.listRows(state.page))
         : null;
       if (row) {
         const succeeded = await processRow(row, targetListHash);
@@ -835,6 +954,7 @@
     state.running = true;
     state.stopRequested = false;
     state.stage = "Scanning…";
+    state.totalEstimate = gmail.paginationRange()?.total ?? null;
     const heartbeat = startHeartbeat();
     try {
       setStatus("running", {
@@ -1210,6 +1330,7 @@
       counters: state.job?.counters || null,
       hidden: document.hidden,
       page: state.page,
+      total: state.totalEstimate,
     }),
     VIEW_INFO: () => {
       const range = gmail.paginationRange();

@@ -278,4 +278,11 @@ test("encryption round-trips across chunks and rejects tampering", async () => {
     (await engine.decryptBlob(empty, "correct horse battery")).blob.size,
     0,
   );
+  const longName = "export-" + "x".repeat(3000) + ".zip";
+  const longHeader = await engine.encryptBlob(plain, "correct horse battery", {
+    ...options,
+    contentName: longName,
+  });
+  const decLong = await engine.decryptBlob(longHeader, "correct horse battery");
+  assert.equal(decLong.contentName, longName);
 });

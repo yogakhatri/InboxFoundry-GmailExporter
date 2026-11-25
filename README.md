@@ -33,7 +33,7 @@ Downloads/InboxFoundry/Batch 001 2026-08-29.zip
 
 `originals/` holds every message exactly as Gmail stores it, using Gmail's own "Download original": all headers (To, Cc, Reply-To, Message-ID), the full text even when Gmail clips a long message, inline images, and every attachment inside the file. Any `.eml` opens in Outlook, Apple Mail, or Thunderbird, and any programming language can read it. If Gmail won't hand over an original, that message is rebuilt from the page instead and its file name says `(rebuilt from page)`, so no message is ever left out.
 
-ZIP opens natively on Windows, macOS, and Linux, and keeps the folders. Text is compressed. A batch over 2 GB becomes numbered parts. If a file can't be fetched for the ZIP, it's saved separately and listed, rather than lost. **Save options** lets you choose formats, add one EML per email, save separate files instead, or encrypt the ZIP with a passphrase, attachments included.
+ZIP opens natively on Windows, macOS, and Linux, and keeps the folders. Text is compressed. A batch over 2 GB becomes numbered parts. If a file can't be fetched for the ZIP, it's saved separately and listed, rather than lost. **Save options** lets you choose formats, stream directly to a chosen folder (using the File System Access API on supported browsers), add one EML per email, save separate files instead, or encrypt the ZIP with a passphrase, attachments included.
 
 ### Choosing what to save
 

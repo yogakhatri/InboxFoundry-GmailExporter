@@ -2837,6 +2837,102 @@ scenario(
   },
 );
 
+scenario(
+  "nested label with long sublabel name scans all pages without list-drift errors",
+  { pages: [SIX("n1"), SIX("n2")] },
+  async ({ ui, gmail, untilJob }) => {
+    await evaluate(
+      gmail,
+      `location.hash = '#label/clients/important_invoices'; 0`,
+    );
+    await delay(300);
+    await ui.consent();
+    await ui.intent("emails");
+    await ui.click("start");
+    const done = await untilJob(["ready", "failed", "interrupted"], 90000);
+    equal(
+      [done.status, done.counters.matched, done.partialReasons],
+      ["ready", 12, []],
+      `nested label finished cleanly: ${done.lastError || ""}`,
+    );
+  },
+);
+
+scenario(
+  "keepUnreadWhenPossible captures single-message originals without opening while falling back on multi-message threads",
+  {
+    pages: [
+      [
+        mkThread("18f0000000000099", {
+          unread: true,
+          lastId: "18f0000000000099",
+          subject: "Single unread",
+        }),
+        mkThread("multi1", {
+          unread: true,
+          subject: "Multi thread",
+          messages: [{ body: "first" }, { body: "second" }],
+        }),
+      ],
+    ],
+  },
+  async ({ ui, gmail, untilJob, untilNotice, downloads, temp }) => {
+    await ui.consent();
+    await ui.intent("both");
+    await ui.set("keepUnreadWhenPossible", true);
+    await ui.click("start");
+    const done = await untilJob(["ready"], 90000);
+    equal(done.counters.matched, 2, "both threads captured");
+    equal(
+      done.counters.unread,
+      1,
+      "only the multi-message thread had to be opened and marked read",
+    );
+    equal(
+      await evaluate(gmail, "window.__opens"),
+      1,
+      "single-message thread never opened in DOM",
+    );
+    await ui.click("save");
+    await untilNotice("Saved to Downloads");
+    const zip = (await listFiles(downloads)).find((file) =>
+      file.endsWith(".zip"),
+    );
+    const target = join(temp, "unread-safe");
+    extractZip(zip, target);
+    const eml = await readFile(
+      join(target, "originals/00001 - Original 18f0000000000099/message-001.eml"),
+      "utf8",
+    );
+    check(eml.includes("Original body of 18f0000000000099"), "cached original saved");
+  },
+);
+
+scenario(
+  "quick actions: clearFilters resets form and quickRaiseResume continues past limit in one click",
+  { pages: [[mkThread("a"), mkThread("b"), mkThread("c")]] },
+  async ({ ui, untilJob, panel }) => {
+    await ui.consent();
+    await ui.intent("emails");
+    await ui.set("fFrom", "old@example.com");
+    await ui.click("clearFilters");
+    equal(
+      await evaluate(panel, `document.getElementById("fFrom").value`),
+      "",
+      "clearFilters clears inputs",
+    );
+    await ui.intent("emails");
+    await ui.set("maxThreads", "1");
+    await ui.click("start");
+    const stopped = await untilJob(["stopped"]);
+    equal(stopped.counters.matched, 1, "stopped at limit");
+    check(await ui.visible("quickRaiseResume"), "quick raise button shown");
+    await ui.click("quickRaiseResume");
+    const done = await untilJob(["ready"]);
+    equal(done.counters.matched, 3, "resumed and finished all threads");
+  },
+);
+
 // ---- Runner ----
 
 const filters = process.argv.slice(2).map((value) => value.toLowerCase());

@@ -21,6 +21,9 @@
           <strong id="status">Starting…</strong
           ><span id="jobState" class="pill soft">Idle</span>
         </div>
+        <div id="progressBarWrap" class="progress-wrap" aria-hidden="true" hidden>
+          <div id="progressBar" class="progress-bar"></div>
+        </div>
         <div class="metrics">
           <span><b id="inspected">0</b> opened</span>
           <span><b id="matched">0</b> matched</span>
@@ -30,6 +33,17 @@
           <span><b id="filesProblem">0</b> file problems</span>
         </div>
         <p id="rate" class="micro"></p>
+        <div id="quickActions" class="quick-actions" hidden>
+          <button id="openGmail" type="button" class="quiet" hidden>
+            Open Gmail
+          </button>
+          <button id="quickRaiseResume" type="button" class="quiet" hidden>
+            Raise limit &amp; continue
+          </button>
+          <button id="quickRetryFiles" type="button" class="quiet" hidden>
+            Retry failed files
+          </button>
+        </div>
         <ul id="warnings" class="warnings" hidden></ul>
       </section>
 
@@ -214,6 +228,11 @@
               ><input id="excludeUnsubscribe" type="checkbox" />Skip
               "unsubscribe" requests (drafts are always skipped: they have no
               sent mail to read)</label
+            >
+            <label class="check"
+              ><input id="keepUnreadWhenPossible" type="checkbox" />Keep single
+              emails unread when possible (experimental: fetches original
+              directly)</label
             >
 
             <h3>Extra rules checked inside each conversation</h3>
@@ -465,6 +484,9 @@
           <button id="preview" type="button" class="quiet">
             Test on open conversation
           </button>
+          <button id="clearFilters" type="button" class="quiet full-span">
+            Clear filters
+          </button>
         </div>
         <p class="micro">
           Finding downloads nothing. You choose what to save in the next step.
@@ -627,6 +649,14 @@
                   ><input type="radio" name="saveMode" value="zip" checked />One
                   ZIP file with everything (recommended)</label
                 >
+                <label id="saveModeFolderWrap"
+                  ><input
+                    id="saveModeFolder"
+                    type="radio"
+                    name="saveMode"
+                    value="folder"
+                  />Directly to a chosen folder (streams large exports)</label
+                >
                 <label
                   ><input
                     type="radio"
@@ -765,6 +795,7 @@
     <script src="lib/attachment-analysis.js"></script>
     <script src="lib/gmail-adapter.js"></script>
     <script src="lib/gmail-original.js"></script>
+    <script src="lib/rfc822-parser.js"></script>
     <script src="lib/review-list.js"></script>
     <script src="lib/job-store.js"></script>
     <script src="lib/sha256.js"></script>

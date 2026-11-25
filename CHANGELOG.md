@@ -8,6 +8,13 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 
 ### Fixed
 
+- Nested Gmail labels with 16+ character sublabel names (such as `#label/clients/important_invoices`) are no longer misclassified as conversation URL tokens.
+- ZIP attachment completion states are now committed only after the ZIP download completes, preventing premature "saved" counts if an export is aborted.
+- Multi-part ZIP splits omit cross-part hyperlinks in `emails.html` instead of emitting broken links to earlier parts.
+- Chunked AES-256-GCM encryption/decryption now streams chunk `Blob`s instead of pinning all `Uint8Array` buffers in heap memory, and supports headers over 2 KB.
+- Browser restarts and extension reloads reconcile orphaned active jobs immediately on startup; direct downloads guard against disguised HTML error pages.
+- Reading Pane layouts no longer trigger back navigation when the list and hash stay intact, and account email discovery checks non-body Gmail DOM when omitted from the page title.
+- Full-tab review targets the batch's originating Gmail tab/account slot, and Side Panel / Full-Tab views synchronize active exports via extension storage.
 - Scans no longer stop after one conversation, or end with "0 of 0 conversations". Gmail's always-visible Compose button and Drafts link were mistaken for an open draft, so every conversation looked like it failed to open. A compose window is now recognised only by its subject field and is closed using its own button.
 - Expanding a long conversation only presses controls inside the conversation, never the sidebar, the list's Older button, or a chat window, and waits longer for long conversations to load.
 - Drafts are skipped and counted, not reported as unreadable. A conversation with a draft reply is still read.
@@ -30,6 +37,9 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 
 - **Save everything in this Gmail view**: one button saves every conversation, message, and attachment in All Mail, Sent, a label, or any other list. Search defaults to emails and attachments together.
 - **Original emails**: the ZIP now includes `originals/`, every message exactly as Gmail stores it, with all headers and attachments inside. Any message whose original can't be fetched is rebuilt from the page instead.
+- **Direct-to-folder streaming**: supported browsers can stream exports directly into a chosen local folder using the File System Access API without ZIP size limits.
+- **Experimental unread-safe single-message capture**: `lib/rfc822-parser.js` parses fetched RFC 822 messages directly when enabled so single-message threads can be captured without changing Gmail read state, falling back cleanly to DOM opening when needed.
+- **Actionable recovery & progress**: added live progress bar/ETA, 1-click **Open Gmail**, **Raise limit & continue**, **Retry failed files**, and **Clear filters** controls.
 - Safety limits default to 100,000 conversations, so large mailboxes aren't cut off at 1,000.
 - Gmail's "[Message clipped]" is flagged per conversation.
 - The compatibility check also tests fetching an original email (`originalFetch`).

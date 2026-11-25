@@ -27,6 +27,7 @@ const files = [
   "lib/path-safety.js",
   "lib/product-schema.js",
   "lib/review-list.js",
+  "lib/rfc822-parser.js",
   "lib/sha256.js",
   "assets/icon16.png",
   "assets/icon32.png",

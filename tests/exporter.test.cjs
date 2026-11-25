@@ -329,3 +329,233 @@ test("original emails stop being requested when every link keeps failing", async
   assert.equal(memo.disabled, true);
   assert.equal(calls, 12);
 });
+
+test("deferCommit keeps attachments untouched until commit() succeeds", async () => {
+  const threads = [{ id: "j:a", outcome: "matched" }];
+  const records = [
+    {
+      id: "j:a",
+      record: {
+        recordId: "r1",
+        subject: "Keep",
+        folder: "Batch 001/00001 - Keep",
+        messages: [
+          {
+            index: 1,
+            from: "a@b.c",
+            bodyTextRaw: "kept",
+            attachments: [{ ordinal: 1, fileName: "one.pdf" }],
+          },
+        ],
+      },
+    },
+  ];
+  const attachments = [
+    {
+      id: "j:a:a:1:1",
+      threadId: "j:a",
+      fileName: "one.pdf",
+      url: "https://mail.google.com/one",
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Keep/Message-001",
+    },
+  ];
+  const result = await exporter.buildBundle(job, ["html"], {
+    store: fakeStore(threads, records, attachments),
+    deferCommit: true,
+    wait: noWait,
+    fetchImpl: async () => response(200, "application/pdf", "pdf-bytes"),
+  });
+  assert.equal(attachments[0].state, "discovered");
+  const csvCheck = await result.files[0].blob.text();
+  assert.ok(csvCheck.includes("attachments/00001 - Keep/Message-001/one.pdf"));
+  await result.commit();
+  assert.equal(attachments[0].state, "complete");
+  assert.equal(
+    attachments[0].finalPath,
+    "attachments/00001 - Keep/Message-001/one.pdf",
+  );
+});
+
+test("multi-part ZIP split omits cross-part links in emails.html", async () => {
+  const threads = [{ id: "j:a", outcome: "matched" }];
+  const records = [
+    {
+      id: "j:a",
+      record: {
+        recordId: "r1",
+        subject: "Split",
+        folder: "Batch 001/00001 - Split",
+        messages: [
+          {
+            index: 1,
+            from: "a@b.c",
+            bodyTextRaw: "body",
+            attachments: [
+              { ordinal: 1, fileName: "first.pdf" },
+              { ordinal: 2, fileName: "second.pdf" },
+            ],
+          },
+        ],
+      },
+    },
+  ];
+  const attachments = [
+    {
+      id: "j:a:a:1:1",
+      threadId: "j:a",
+      fileName: "first.pdf",
+      url: "https://mail.google.com/1",
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Split/Message-001",
+    },
+    {
+      id: "j:a:a:1:2",
+      threadId: "j:a",
+      fileName: "second.pdf",
+      url: "https://mail.google.com/2",
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Split/Message-001",
+    },
+  ];
+  const result = await exporter.buildBundle(job, ["html"], {
+    store: fakeStore(threads, records, attachments),
+    zipPartEntries: 1,
+    wait: noWait,
+    fetchImpl: async () => response(200, "application/pdf", "bytes"),
+  });
+  assert.ok(result.files.length >= 3);
+  let htmlZipBlob = null;
+  for (const file of result.files) {
+    if ((await file.blob.text()).includes("emails.html")) {
+      htmlZipBlob = file.blob;
+      break;
+    }
+  }
+  assert.ok(htmlZipBlob, "one part holds emails.html");
+  const bytes = new Uint8Array(await htmlZipBlob.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  const method = view.getUint16(8, true);
+  const compSize = view.getUint32(18, true);
+  const nameLen = view.getUint16(26, true);
+  const payload = bytes.subarray(30 + nameLen, 30 + nameLen + compSize);
+  const html =
+    method === 8
+      ? require("node:zlib").inflateRawSync(payload).toString("utf8")
+      : Buffer.from(payload).toString("utf8");
+  assert.ok(html.includes("first.pdf"));
+  assert.ok(!html.includes('href="attachments/'));
+});
+
+test("buildToDirectory streams cached originals, RFC 822 attachments, formats, and checksums directly to a folder", async () => {
+  const rfc822Sample = [
+    "From: Ana <ana@example.test>",
+    "To: Me <me@example.test>",
+    "Subject: Cached original",
+    "Date: Sat, 29 Aug 2026 09:00:00 +0000",
+    'Content-Type: multipart/mixed; boundary="b1"',
+    "",
+    "--b1",
+    "Content-Type: text/plain; charset=UTF-8",
+    "",
+    "Original body",
+    "--b1",
+    'Content-Type: application/pdf; name="doc.pdf"',
+    'Content-Disposition: attachment; filename="doc.pdf"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("DOCDATA").toString("base64"),
+    "--b1--",
+  ].join("\r\n");
+
+  const written = new Map();
+  const mkDir = (prefix = "") => ({
+    async getDirectoryHandle(name) {
+      return mkDir(prefix ? `${prefix}/${name}` : name);
+    },
+    async getFileHandle(name) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      return {
+        async createWritable() {
+          const parts = [];
+          return {
+            async write(chunk) {
+              parts.push(Buffer.from(chunk));
+            },
+            async close() {
+              written.set(path, Buffer.concat(parts));
+            },
+            async abort() {},
+          };
+        },
+      };
+    },
+  });
+
+  const threads = [{ id: "j:a", outcome: "matched" }];
+  const records = [
+    {
+      id: "j:a",
+      originalRfc822: rfc822Sample,
+      record: {
+        recordId: "r1",
+        subject: "Cached original",
+        folder: "Batch 001/00001 - Cached original",
+        messages: [
+          {
+            index: 1,
+            from: "ana@example.test",
+            bodyTextRaw: "Original body",
+            attachments: [{ ordinal: 1, fileName: "doc.pdf" }],
+          },
+        ],
+      },
+    },
+  ];
+  const attachments = [
+    {
+      id: "j:a:a:1:1",
+      threadId: "j:a",
+      fileName: "doc.pdf",
+      url: null,
+      fromRfc822: true,
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Cached original/Message-001",
+    },
+  ];
+  const result = await exporter.buildToDirectory(
+    job,
+    ["original", "html", "json"],
+    mkDir(),
+    {
+      store: fakeStore(threads, records, attachments),
+      deferCommit: true,
+      wait: noWait,
+      fetchImpl: async () => {
+        throw new Error("should not hit network for cached originalRfc822");
+      },
+    },
+  );
+  assert.equal(result.directoryName, "Batch 001");
+  assert.equal(result.originals.fetched, 1);
+  assert.equal(result.bundled, 1);
+  assert.equal(
+    written
+      .get("Batch 001/attachments/00001 - Cached original/Message-001/doc.pdf")
+      .toString("utf8"),
+    "DOCDATA",
+  );
+  assert.ok(
+    written.has("Batch 001/originals/00001 - Cached original/message-001.eml"),
+  );
+  assert.ok(written.has("Batch 001/emails.html"));
+  assert.ok(written.has("Batch 001/emails.json"));
+  assert.ok(written.has("Batch 001/CHECKSUMS.sha256"));
+  await result.commit();
+  assert.equal(attachments[0].state, "complete");
+  assert.equal(attachments[0].method, "folder");
+});

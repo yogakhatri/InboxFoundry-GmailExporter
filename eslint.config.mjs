@@ -27,6 +27,7 @@ const browser = {
   Option: "readonly",
   Event: "readonly",
   confirm: "readonly",
+  atob: "readonly",
   btoa: "readonly",
   importScripts: "readonly",
   module: "readonly",
