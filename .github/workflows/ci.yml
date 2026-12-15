@@ -1,8 +1,10 @@
 name: CI
+# Paused automatic triggers to avoid CI billing; re-enable push/pull_request when needed.
 on:
-  push:
-    branches: [master]
-  pull_request:
+  workflow_dispatch:
+  # push:
+  #   branches: [master]
+  # pull_request:
 
 permissions:
   contents: read
