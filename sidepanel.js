@@ -10,12 +10,15 @@ const {
   pathSafety,
   reviewList,
   gmailAdapter,
+  rfc822,
 } = globalThis.InboxFoundry;
 
 const CONSENT_KEY = "inboxFoundryPrivacyAcknowledgedV1";
 const CURRENT_JOB_KEY = "inboxFoundryCurrentJobId";
 const ACTIVE_EXPORT_KEY = "inboxFoundryActiveExport";
 const FORM_KEY = "inboxFoundryForm";
+const BATCH_COUNTER_KEY = "inboxFoundryNextBatchNumber";
+const EXPORT_LOCK_TTL_MS = 10000;
 const LARGE_SCAN_WARNING = 200;
 const SECONDS_PER_THREAD = 3;
 const CONTENT_FILES = [
@@ -112,23 +115,29 @@ let lastStatus = null;
 let exporting = false;
 let remoteExport = null;
 let pendingPassphrase = "";
+let activeExportJobId = null;
+let activeExportStage = "";
+let exportHeartbeatTimer = null;
+
+function isRemoteExportAlive(entry) {
+  if (!entry || entry.ownerViewId === VIEW_ID) return false;
+  const stamp = Number(entry.heartbeatAt || entry.startedAt || 0);
+  return Date.now() - stamp < EXPORT_LOCK_TTL_MS;
+}
 
 function isExportBusy() {
   return (
     exporting ||
-    !!(remoteExport && (!currentJob || remoteExport.jobId === currentJob.id))
+    !!(
+      isRemoteExportAlive(remoteExport) &&
+      (!currentJob || remoteExport.jobId === currentJob.id)
+    )
   );
 }
 
 let lastExportStamp = 0;
-async function setActiveExport(jobId, stage = "") {
-  if (!jobId) {
-    lastExportStamp = 0;
-    await chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
-    return;
-  }
+async function writeExportLock(jobId, stage) {
   const now = Date.now();
-  if (stage && now - lastExportStamp < 400) return;
   lastExportStamp = now;
   await chrome.storage.local
     .set({
@@ -137,9 +146,67 @@ async function setActiveExport(jobId, stage = "") {
         ownerViewId: VIEW_ID,
         stage,
         startedAt: now,
+        heartbeatAt: now,
       },
     })
     .catch(() => {});
+}
+
+async function setActiveExport(jobId, stage = "") {
+  if (!jobId) {
+    lastExportStamp = 0;
+    activeExportJobId = null;
+    activeExportStage = "";
+    if (exportHeartbeatTimer) {
+      clearInterval(exportHeartbeatTimer);
+      exportHeartbeatTimer = null;
+    }
+    await chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
+    return;
+  }
+  activeExportJobId = jobId;
+  activeExportStage = stage;
+  if (!exportHeartbeatTimer) {
+    exportHeartbeatTimer = setInterval(() => {
+      if (exporting && activeExportJobId)
+        writeExportLock(activeExportJobId, activeExportStage);
+    }, 2000);
+  }
+  const now = Date.now();
+  if (stage && now - lastExportStamp < 400) return;
+  await writeExportLock(jobId, stage);
+}
+
+// ---- In-panel confirmation (never blocks side panel with native modal popups) ----
+
+let pendingConfirmResolve = null;
+
+function resolveConfirm(accepted) {
+  const resolve = pendingConfirmResolve;
+  pendingConfirmResolve = null;
+  $("confirmDialog").hidden = true;
+  if (resolve) resolve(accepted);
+}
+
+function askConfirm({
+  title = "Please confirm",
+  message,
+  acceptLabel = "Continue",
+  danger = false,
+}) {
+  if (pendingConfirmResolve) resolveConfirm(false);
+  $("confirmTitle").textContent = title;
+  $("confirmMessage").textContent = message;
+  const accept = $("confirmAccept");
+  accept.textContent = acceptLabel;
+  accept.className = danger ? "danger" : "";
+  $("confirmDialog").classList.toggle("is-danger", !!danger);
+  $("confirmDialog").hidden = false;
+  $("confirmDialog").scrollIntoView?.({ block: "nearest" });
+  (danger ? $("confirmCancel") : accept).focus();
+  return new Promise((resolve) => {
+    pendingConfirmResolve = resolve;
+  });
 }
 
 // ---- Messages: stay on screen until dismissed or replaced, so an error can't vanish unread ----
@@ -780,6 +847,8 @@ async function renderJob() {
   $("jobState").textContent = job
     ? STATE_LABELS[job.status] || job.status
     : "Idle";
+  $("metricsGrid").hidden = !job;
+  $("consentHint").hidden = consented;
   $("inspected").textContent = counters?.inspected ?? 0;
   $("matched").textContent = counters?.matched ?? 0;
   $("rejected").textContent =
@@ -787,10 +856,14 @@ async function renderJob() {
   $("failedThreads").textContent = counters?.failed ?? 0;
   $("start").disabled = !consented || active || busyExport;
   $("startEverything").disabled = !consented || active || busyExport;
+  $("preview").disabled = !consented || active || busyExport;
+  $("stop").hidden = !active;
   $("stop").disabled = !active;
   const scanDone = !!job?.scanFinishedAt && job.phase === "download";
-  $("resume").disabled =
-    !job || active || busyExport || scanDone || !jobMachine.isResumable(job);
+  const resumable =
+    !!job && !active && !busyExport && !scanDone && jobMachine.isResumable(job);
+  $("resume").hidden = !resumable;
+  $("resume").disabled = !resumable;
   $("save").disabled = !job || active || busyExport || job.status === "draft";
   $("tabReview").disabled = !job || active;
   const showOpenGmail = !hasGmailTab && !active && !busyExport;
@@ -825,7 +898,11 @@ async function renderJob() {
   lastStatus = job.status;
   const counts = await store.attachmentCounts(job.id);
   $("filesDone").textContent = counts.complete;
-  const problems = counts.failed + counts.interrupted + (active ? 0 : counts.pending);
+  const problems =
+    counts.failed +
+    counts.interrupted +
+    counts.erased +
+    (active ? 0 : counts.pending);
   $("filesProblem").textContent = problems;
   $("retryFailed").disabled = active || busyExport || !problems;
   $("deleteBatch").disabled = active || busyExport;
@@ -863,6 +940,15 @@ async function renderJob() {
 async function setCurrentJob(jobId) {
   currentJob = jobId ? await store.getJob(jobId) : null;
   shownJobKey = "";
+  if (!currentJob) {
+    threadsById.clear();
+    threadReview?.setItems([]);
+    fileReview?.setItems([]);
+    $("failedList").replaceChildren();
+    $("failedPanel").hidden = true;
+    $("previewResult").hidden = true;
+    lastStatus = null;
+  }
   await chrome.storage.local.set({ [CURRENT_JOB_KEY]: currentJob?.id || null });
 }
 
@@ -903,6 +989,10 @@ async function checkActiveJob() {
 
 async function tick() {
   hasGmailTab = !!(await activeGmailTab().catch(() => null));
+  if (remoteExport && !isRemoteExportAlive(remoteExport)) {
+    remoteExport = null;
+    await chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
+  }
   if (currentJob) {
     await checkActiveJob();
     currentJob = await store.getJob(currentJob.id);
@@ -972,9 +1062,11 @@ async function confirmLargeScan(tabId, config) {
   const view = await command("VIEW_INFO", {}, tabId);
   if (!view.total || view.total < LARGE_SCAN_WARNING) return true;
   const minutes = Math.ceil((view.total * SECONDS_PER_THREAD) / 60);
-  return confirm(
-    `Gmail shows about ${view.total} conversations here. InboxFoundry will open each one (marking them as read), which could take ${minutes} minutes or more. Continue?`,
-  );
+  return askConfirm({
+    title: "Large Gmail scan",
+    message: `Gmail shows about ${view.total} conversations here. InboxFoundry will open each one (marking them as read), which could take ${minutes} minutes or more. Continue?`,
+    acceptLabel: "Start scan",
+  });
 }
 
 /** A readable name for a Gmail list, such as "All Mail" for #all. */
@@ -1043,12 +1135,12 @@ async function startEverything() {
   const minutes = view.total
     ? ` This may take ${Math.ceil((view.total * SECONDS_PER_THREAD) / 60)} minutes or more; you can stop and resume at any time.`
     : "";
-  if (
-    !confirm(
-      `Save ${size} in ${viewName(view.base)}, every message and attachment? Each conversation is opened, which marks it as read.${minutes}`,
-    )
-  )
-    return;
+  const ok = await askConfirm({
+    title: "Save everything in this Gmail view",
+    message: `Save ${size} in ${viewName(view.base)}, every message and attachment? Each conversation is opened, which marks it as read.${minutes}`,
+    acceptLabel: "Start export scan",
+  });
+  if (!ok) return;
   await beginScan(tab, everythingConfig());
 }
 
@@ -1118,7 +1210,7 @@ async function quickRaiseAndResume() {
   await resumeScan();
 }
 
-function clearFilters() {
+function resetSearchForm(includeAllDefaults = false) {
   for (const id of [
     "fFrom",
     "fTo",
@@ -1158,8 +1250,35 @@ function clearFilters() {
   }
   const both = document.querySelector('input[name="intent"][value="both"]');
   if (both) both.checked = true;
+  if (includeAllDefaults) {
+    $("excludeClutter").checked = true;
+    $("rootFolder").value = "InboxFoundry";
+    $("folderTemplate").value = "{index} - {subject}";
+    $("contentMode").value = "full";
+    $("includeRawHtml").checked = true;
+    $("includeGmailUrls").checked = true;
+    $("includeInternalIds").checked = true;
+    $("redactAddresses").checked = false;
+    $("pacingMs").value = "300";
+    $("maxThreads").value = "100000";
+    $("maxInspected").value = "100000";
+    $("presetName").value = "";
+    const defaultFields = new Set([
+      "subject",
+      "body",
+      "sender",
+      "recipients",
+      "attachmentNames",
+    ]);
+    for (const input of $("fields").querySelectorAll("input"))
+      input.checked = defaultFields.has(input.value);
+  }
   $("previewResult").hidden = true;
   refreshFormHints();
+}
+
+function clearFilters() {
+  resetSearchForm(false);
   notice("Search filters cleared.", "info");
 }
 
@@ -1170,6 +1289,10 @@ async function stopJob() {
 }
 
 async function previewThread() {
+  if (!consented)
+    throw new Error(
+      "Please read and accept the notice in the InboxFoundry panel first.",
+    );
   const result = await command("PREVIEW_THREAD", { config: validatedConfig() });
   const box = $("previewResult");
   const heading = document.createElement("h3");
@@ -1618,29 +1741,110 @@ async function save() {
     if (thread.excluded) excluded.add(thread.id);
   await store.updateAttachments(job.id, (file) => {
     const wanted = file.selected && !excluded.has(file.threadId);
-    if (file.state === "discovered" && wanted) return { state: "pending" };
+    if (
+      ["discovered", "failed", "interrupted", "erased"].includes(file.state) &&
+      wanted
+    )
+      return { state: "pending", error: null };
     if (file.state === "pending" && !wanted) return { state: "discovered" };
     return null;
   });
-  const counts = await store.attachmentCounts(job.id);
+  let counts = await store.attachmentCounts(job.id);
   if (!counts.pending && !formats.length)
     throw new Error(
       "Nothing to save: tick some files or choose an email format.",
     );
 
   if (counts.pending) {
-    const tab = await requireGmailTab();
-    pendingPassphrase = passphrase;
-    await store.patchJob(job.id, { pendingExport: { formats, encrypted } });
-    await command("START_DOWNLOADS", { jobId: job.id }, tab.id);
-    lastStage = "Saving files…";
-    missedPings = 0;
-    currentJob = await store.getJob(job.id);
-    await tick();
-    return;
+    const embeddedSaved = await saveEmbeddedPendingAttachments(job);
+    counts = await store.attachmentCounts(job.id);
+    if (counts.pending) {
+      const tab = await requireGmailTab();
+      pendingPassphrase = passphrase;
+      await store.patchJob(job.id, { pendingExport: { formats, encrypted } });
+      await command("START_DOWNLOADS", { jobId: job.id }, tab.id);
+      lastStage = "Saving files…";
+      missedPings = 0;
+      currentJob = await store.getJob(job.id);
+      await tick();
+      return;
+    }
+    if (!formats.length) {
+      if (embeddedSaved) await recordExportedMail(job);
+      await store.patchJob(job.id, {
+        savedAt: new Date().toISOString(),
+        pendingExport: null,
+      });
+      const problems =
+        counts.failed + counts.interrupted + counts.erased + counts.pending;
+      notice(
+        problems
+          ? `${counts.complete} file(s) saved, ${problems} not saved. Use "Retry failed files".`
+          : `${counts.complete} file(s) saved to Downloads.`,
+        problems ? "error" : "info",
+      );
+      shownJobKey = "";
+      await tick();
+      return;
+    }
   }
   await runExports(job, formats, passphrase);
   $("encryptionPassphrase").value = "";
+}
+
+async function saveEmbeddedPendingAttachments(job) {
+  if (!rfc822) return 0;
+  const pendingEmbedded = [];
+  for await (const file of store.iterateAttachments(job.id)) {
+    if (file.state === "pending" && !file.url && file.fromRfc822)
+      pendingEmbedded.push(file);
+  }
+  if (!pendingEmbedded.length) return 0;
+  const neededThreads = new Set(pendingEmbedded.map((file) => file.threadId));
+  const blobsById = new Map();
+  for await (const row of store.iterateRecords(job.id)) {
+    if (!neededThreads.has(row.id) || !row.originalRfc822) continue;
+    const parsed = rfc822.parseMessage(row.originalRfc822, {
+      includeBytes: true,
+    });
+    for (const part of parsed.attachments || []) {
+      blobsById.set(
+        `${row.id}:a:1:${part.ordinal}`,
+        new Blob([part.bytes], {
+          type: part.contentType || "application/octet-stream",
+        }),
+      );
+    }
+  }
+  let saved = 0;
+  for (const file of pendingEmbedded) {
+    const blob = blobsById.get(file.id);
+    blobsById.delete(file.id);
+    if (!blob) continue;
+    const path = pathSafety.relativeDownloadPath(
+      file.rootFolder,
+      file.folder,
+      file.fileName,
+    );
+    try {
+      await saveBlob(job, { name: file.fileName, path, blob });
+      await store.patchAttachment(file.id, {
+        state: "complete",
+        method: "rfc822",
+        finalPath: path,
+        error: null,
+        finishedAt: new Date().toISOString(),
+      });
+      saved++;
+    } catch (error) {
+      await store.patchAttachment(file.id, {
+        state: "failed",
+        error: friendlyError(error),
+        finishedAt: new Date().toISOString(),
+      });
+    }
+  }
+  return saved;
 }
 
 async function retryFailed() {
@@ -1648,7 +1852,7 @@ async function retryFailed() {
   const job = currentJob;
   const rows = [];
   for await (const file of store.iterateAttachments(job.id))
-    if (["failed", "interrupted", "pending"].includes(file.state))
+    if (["failed", "interrupted", "erased", "pending"].includes(file.state))
       rows.push(file);
   let resumed = 0;
   for (const file of rows) {
@@ -1674,13 +1878,17 @@ async function retryFailed() {
       downloadId: null,
     });
   }
+  const embeddedSaved = await saveEmbeddedPendingAttachments(job);
   const counts = await store.attachmentCounts(job.id);
   if (counts.pending) {
     await command("START_DOWNLOADS", { jobId: job.id });
     lastStage = "Retrying files…";
     missedPings = 0;
-  } else if (resumed) {
-    notice(`Resumed ${resumed} download(s).`, "info");
+  } else if (resumed || embeddedSaved) {
+    notice(
+      `Resumed/saved ${resumed + embeddedSaved} download(s).`,
+      "info",
+    );
   }
   currentJob = await store.getJob(job.id);
   shownJobKey = "";
@@ -1724,17 +1932,65 @@ async function loadBatches() {
 }
 
 async function deleteBatch() {
-  if (
-    !confirm(
-      `Delete ${currentJob.name} from this browser? Files already saved to disk stay.`,
-    )
-  )
-    return;
+  const ok = await askConfirm({
+    title: "Delete this batch?",
+    message: `Delete ${currentJob.name} from this browser? Files already saved to disk stay.`,
+    acceptLabel: "Delete batch",
+    danger: true,
+  });
+  if (!ok) return;
   await store.deleteJob(currentJob.id);
   await setCurrentJob(null);
   await loadBatches();
   notice("Batch deleted.", "info");
   await tick();
+}
+
+async function resetAllData() {
+  if (jobMachine.isActive(currentJob) || isExportBusy())
+    throw new Error("Stop the running job or export first.");
+  const ok = await askConfirm({
+    title: "Reset all local data?",
+    message:
+      "Delete every captured batch, saved search, repeat-export history, search form value, and first-run consent from this browser? Files already saved to disk stay.",
+    acceptLabel: "Reset everything",
+    danger: true,
+  });
+  if (!ok) return;
+  await store.clearAllData();
+  await setCurrentJob(null);
+  await chrome.storage.local
+    .remove([
+      CONSENT_KEY,
+      CURRENT_JOB_KEY,
+      ACTIVE_EXPORT_KEY,
+      FORM_KEY,
+      BATCH_COUNTER_KEY,
+    ])
+    .catch(() => {});
+  consented = false;
+  remoteExport = null;
+  pendingPassphrase = "";
+  $("consent").hidden = false;
+  resetSearchForm(true);
+  await Promise.all([loadPresets(), loadBatches()]);
+  $("compatReport").hidden = true;
+  $("compatReport").textContent = "";
+  notice("All local InboxFoundry data cleared.", "info");
+  await tick();
+}
+
+function applyFormatPreset(mode, selectedFormats, label) {
+  const radio = document.querySelector(
+    `input[name="saveMode"][value="${mode}"]`,
+  );
+  if (radio && !radio.disabled) radio.checked = true;
+  const wanted = new Set(selectedFormats);
+  for (const input of document.querySelectorAll("#formats input")) {
+    input.checked = wanted.has(input.value);
+  }
+  updateSaveLine();
+  notice(`Applied "${label}" save preset.`, "info");
 }
 
 async function loadPresets() {
@@ -1861,25 +2117,18 @@ async function decrypt() {
       file,
       $("decryptPassphrase").value,
     );
-    const url = URL.createObjectURL(result.blob);
     const name = pathSafety.sanitizeFileName(
       result.contentName,
       "inboxfoundry-export.zip",
     );
-    await new Promise((resolve, reject) =>
-      chrome.downloads.download(
-        {
-          url,
-          filename: `InboxFoundry/decrypted/${name}`,
-          conflictAction: "uniquify",
-          saveAs: false,
-        },
-        (id) =>
-          id ? resolve() : reject(new Error(chrome.runtime.lastError?.message)),
-      ),
+    const rootFolder = pathSafety.sanitizePart(
+      $("rootFolder").value.trim(),
+      "InboxFoundry",
+      40,
     );
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    notice(`Decrypted to Downloads/InboxFoundry/decrypted/${name}.`, "info");
+    const path = `${rootFolder}/decrypted/${name}`;
+    await saveBlob(null, { name, path, blob: result.blob });
+    notice(`Decrypted to Downloads/${path}.`, "info");
   } catch {
     notice(
       "Could not decrypt this file. Check the passphrase and that the file is complete.",
@@ -1894,6 +2143,14 @@ async function decrypt() {
 
 function wire() {
   $("noticeClose").addEventListener("click", () => notice(""));
+  $("confirmAccept").addEventListener("click", () => resolveConfirm(true));
+  $("confirmCancel").addEventListener("click", () => resolveConfirm(false));
+  $("confirmDialog").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      resolveConfirm(false);
+    }
+  });
   $("acknowledge").addEventListener(
     "click",
     guarded(async () => {
@@ -1921,6 +2178,20 @@ function wire() {
   );
   $("tabSearch").addEventListener("click", () => showView("search"));
   $("tabReview").addEventListener("click", () => showView("review"));
+  $("newSearchFromReview").addEventListener("click", () => showView("search"));
+  $("presetEveryday").addEventListener("click", () =>
+    applyFormatPreset("zip", ["html", "manifest"], "Everyday archive"),
+  );
+  $("presetComplete").addEventListener("click", () =>
+    applyFormatPreset(
+      "zip",
+      ["original", "html", "csv", "json", "mbox", "manifest"],
+      "Complete backup",
+    ),
+  );
+  $("presetFilesOnly").addEventListener("click", () =>
+    applyFormatPreset("zip", ["manifest"], "Files only"),
+  );
   $("openFullTab").addEventListener(
     "click",
     guarded(() =>
@@ -1940,6 +2211,9 @@ function wire() {
         await renderReviewLists();
     }),
   );
+  window.addEventListener("pagehide", () => {
+    if (exporting) chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
+  });
   $("encryptExport").addEventListener("change", () => {
     $("encryptFields").hidden = !$("encryptExport").checked;
   });
@@ -1977,14 +2251,16 @@ function wire() {
   $("clearJobs").addEventListener(
     "click",
     guarded(async () => {
-      if (jobMachine.isActive(currentJob))
-        throw new Error("Stop the running job first.");
-      if (
-        !confirm(
+      if (jobMachine.isActive(currentJob) || isExportBusy())
+        throw new Error("Stop the running job or export first.");
+      const ok = await askConfirm({
+        title: "Delete all batches?",
+        message:
           "Delete every batch from this browser? Files already saved to disk stay.",
-        )
-      )
-        return;
+        acceptLabel: "Delete all batches",
+        danger: true,
+      });
+      if (!ok) return;
       await store.clearJobs();
       await setCurrentJob(null);
       await loadBatches();
@@ -1995,16 +2271,19 @@ function wire() {
   $("forgetHistory").addEventListener(
     "click",
     guarded(async () => {
-      if (
-        !confirm(
+      const ok = await askConfirm({
+        title: "Forget saved-mail history?",
+        message:
           "Forget which mail was already saved? The next repeat export will include it again.",
-        )
-      )
-        return;
+        acceptLabel: "Forget history",
+        danger: true,
+      });
+      if (!ok) return;
       await store.clearLedger();
       notice("Saved-mail history cleared.", "info");
     }),
   );
+  $("resetAllData").addEventListener("click", guarded(resetAllData));
   $("checkCompat").addEventListener("click", guarded(checkCompatibility));
   $("copyDiagnostics").addEventListener(
     "click",
@@ -2020,12 +2299,25 @@ function wire() {
     }),
   );
   $("decryptFile").addEventListener("change", guarded(decrypt));
+  chrome.tabs?.onActivated?.addListener?.(() => {
+    tick().catch(() => {});
+  });
+  chrome.tabs?.onUpdated?.addListener?.((_tabId, changeInfo) => {
+    if (changeInfo.url || changeInfo.status === "complete") {
+      tick().catch(() => {});
+    }
+  });
   chrome.storage?.onChanged?.addListener((changes, areaName) => {
     if (areaName !== "local") return;
+    if (CONSENT_KEY in changes) {
+      consented = changes[CONSENT_KEY].newValue === true;
+      $("consent").hidden = consented;
+      renderJob().catch(() => {});
+    }
     if (ACTIVE_EXPORT_KEY in changes) {
       const next = changes[ACTIVE_EXPORT_KEY].newValue;
-      const wasRemote = !!remoteExport;
-      remoteExport = next && next.ownerViewId !== VIEW_ID ? next : null;
+      const wasRemote = isRemoteExportAlive(remoteExport);
+      remoteExport = isRemoteExportAlive(next) ? next : null;
       if (wasRemote && !remoteExport && currentJob) {
         shownJobKey = "";
         tick().catch(() => {});
@@ -2034,13 +2326,17 @@ function wire() {
       }
     }
     if (CURRENT_JOB_KEY in changes) {
-      const nextId = changes[CURRENT_JOB_KEY].newValue;
-      if (nextId && nextId !== currentJob?.id && !exporting) {
-        store.getJob(nextId).then((job) => {
-          currentJob = job || null;
-          shownJobKey = "";
-          tick().catch(() => {});
-        });
+      const nextId = changes[CURRENT_JOB_KEY].newValue || null;
+      if (nextId !== (currentJob?.id || null) && !exporting) {
+        if (!nextId) {
+          setCurrentJob(null).then(() => tick().catch(() => {}));
+        } else {
+          store.getJob(nextId).then((job) => {
+            currentJob = job || null;
+            shownJobKey = "";
+            tick().catch(() => {});
+          });
+        }
       }
     }
   });
@@ -2059,12 +2355,10 @@ async function init() {
     FORM_KEY,
   ]);
   const activeExport = stored[ACTIVE_EXPORT_KEY];
-  if (
-    activeExport &&
-    activeExport.ownerViewId !== VIEW_ID &&
-    Date.now() - Number(activeExport.startedAt || 0) < 30 * 60 * 1000
-  ) {
+  if (isRemoteExportAlive(activeExport)) {
     remoteExport = activeExport;
+  } else if (activeExport) {
+    await chrome.storage.local.remove(ACTIVE_EXPORT_KEY).catch(() => {});
   }
   consented = stored[CONSENT_KEY] === true;
   $("consent").hidden = consented;
@@ -2074,8 +2368,13 @@ async function init() {
   if (stored[CURRENT_JOB_KEY]) await setCurrentJob(stored[CURRENT_JOB_KEY]);
   await tick();
   let busy = false;
+  let lastIdlePoll = 0;
   setInterval(async () => {
     if (busy) return;
+    const fast = jobMachine.isActive(currentJob) || isExportBusy();
+    const now = Date.now();
+    if (!fast && now - lastIdlePoll < 3600) return;
+    lastIdlePoll = now;
     busy = true;
     try {
       await tick();

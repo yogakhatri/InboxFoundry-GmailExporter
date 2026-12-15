@@ -8,6 +8,10 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 
 ### Fixed
 
+- Fixed 30-minute UI export lockout when closing the side panel mid-export by adding an active-export heartbeat TTL and `pagehide` cleanup.
+- Fixed disguised-HTML direct downloads being overwritten from `"failed"` to `"erased"` by `chrome.downloads.onErased`, and ensured `"erased"` attachments are counted and retryable.
+- Enforced consent gating on **Test on open conversation** (`PREVIEW_THREAD`) and `RESUME_SCAN`, and cleared in-memory review state when closing or deleting a batch.
+- Fixed `decrypt()` Blob URL cleanup on download failure, added case-insensitive entry deduplication in `ZipBuilder` and `DirectoryTarget`, switched `originalRfc822` attachment parsing to load only needed threads/files, supported `fromRfc822` attachments in separate-file mode, and added RFC 2231 multi-segment filename support and whitespace-padded MIME boundary handling.
 - Nested Gmail labels with 16+ character sublabel names (such as `#label/clients/important_invoices`) are no longer misclassified as conversation URL tokens.
 - ZIP attachment completion states are now committed only after the ZIP download completes, preventing premature "saved" counts if an export is aborted.
 - Multi-part ZIP splits omit cross-part hyperlinks in `emails.html` instead of emitting broken links to earlier parts.
@@ -40,6 +44,9 @@ First public pre-release: a focused rebuild around Search, Review, Save.
 - **Direct-to-folder streaming**: supported browsers can stream exports directly into a chosen local folder using the File System Access API without ZIP size limits.
 - **Experimental unread-safe single-message capture**: `lib/rfc822-parser.js` parses fetched RFC 822 messages directly when enabled so single-message threads can be captured without changing Gmail read state, falling back cleanly to DOM opening when needed.
 - **Actionable recovery & progress**: added live progress bar/ETA, 1-click **Open Gmail**, **Raise limit & continue**, **Retry failed files**, and **Clear filters** controls.
+- **Unified local data reset**: added **Reset all local data** to clear all 7 IndexedDB stores (`presets` and `ledger` included), `chrome.storage.local` keys, and first-run consent.
+- **Simplified side-panel UI**: clean pre-scan status card (metrics hidden until a batch exists), grouped `More options` sub-accordions, format presets (`Everyday archive`, `Complete backup`, `Files only`), state-aware action bar, **New search** shortcut in Review, and in-panel confirmation dialogs replacing `window.confirm()`.
+- **Chrome Web Store submission prep**: added `STORE_SUBMISSION.md`, `scripts/generate-store-assets.mjs` (`npm run store:assets`), `1280×800` / `440×280` no-alpha store graphics in `assets/store/`, Limited Use disclosures in `PRIVACY.md`, and manifest length + PNG icon dimension checks in `scripts/validate.mjs`.
 - Safety limits default to 100,000 conversations, so large mailboxes aren't cut off at 1,000.
 - Gmail's "[Message clipped]" is flagged per conversation.
 - The compatibility check also tests fetching an original email (`originalFetch`).

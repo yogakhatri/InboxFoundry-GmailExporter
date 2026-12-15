@@ -563,7 +563,8 @@ body.full-tab main {
   margin: 0 auto;
 }
 body.full-tab #mainTabs,
-body.full-tab #openFullTab {
+body.full-tab #openFullTab,
+body.full-tab #newSearchFromReview {
   display: none;
 }
 body.full-tab #threadList,
@@ -613,4 +614,58 @@ body.full-tab #fileList {
 }
 .actions .full-span {
   grid-column: 1 / -1;
+}
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.consent-hint {
+  margin-top: 0;
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+.consent-details {
+  margin: 0 0 10px;
+}
+.consent-details summary {
+  font-size: 12px;
+  font-weight: 600;
+}
+.confirm-card {
+  border-color: var(--brand);
+  box-shadow: 0 4px 14px #00000018;
+}
+.confirm-card.is-danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.confirm-text {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sub-groups {
+  margin-top: 6px;
+}
+.sub-details {
+  margin-top: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sub-details summary {
+  font-size: 12px;
+}
+.sub-details[open] > summary {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
 }

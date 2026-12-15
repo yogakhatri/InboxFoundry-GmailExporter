@@ -505,13 +505,22 @@ const scenario = (name, options, body, flags) => {
 scenario(
   "fresh install: consent is reachable and enables Start",
   { pages: [[mkThread("a")]] },
-  async ({ ui, gmail }) => {
+  async ({ ui, gmail, panel }) => {
     check(await ui.visible("consent"), "consent card must be visible");
     check(await ui.visible("acknowledge"), "consent button must be visible");
+    check(!(await ui.visible("metricsGrid")), "metrics stay hidden before first batch");
     check(await ui.disabled("start"), "Start must wait for consent");
+    check(await ui.disabled("startEverything"), "Save everything must wait for consent");
+    check(await ui.disabled("preview"), "Preview must wait for consent");
+    const blockedPreview = await evaluate(
+      panel,
+      `(async () => { const tab = await activeGmailTab(); await ensureInjected(tab.id); return chrome.tabs.sendMessage(tab.id, { type: 'PREVIEW_THREAD', config: readConfig() }); })()`,
+    );
+    equal(blockedPreview.ok, false, "PREVIEW_THREAD refuses before consent");
     check(await evaluate(gmail, "true"), "gmail alive");
     await ui.consent();
     check(!(await ui.visible("consent")), "consent hides after accepting");
+    check(!(await ui.disabled("preview")), "Preview unlocks after consent");
   },
 );
 
@@ -2691,6 +2700,12 @@ scenario(
     await delay(300);
     await ui.consent();
     await ui.click("startEverything");
+    await waitFor(() => ui.visible("confirmDialog"), "confirm dialog");
+    await ui.click("confirmCancel");
+    check(!(await ui.visible("confirmDialog")), "cancel closes confirm dialog");
+    await ui.click("startEverything");
+    await waitFor(() => ui.visible("confirmDialog"), "confirm dialog");
+    await ui.click("confirmAccept");
     const done = await untilJob(["ready", "failed", "stopped"], 180000);
     equal(
       [done.status, done.counters.failed, done.partialReasons],
@@ -2813,6 +2828,8 @@ scenario(
     await delay(300);
     await ui.consent();
     await ui.click("startEverything");
+    await waitFor(() => ui.visible("confirmDialog"), "confirm dialog");
+    await ui.click("confirmAccept");
     const done = await untilJob(["ready", "failed"], 180000);
     equal(done.counters.messages, 32, "all messages captured");
     await ui.click("save");
@@ -2930,6 +2947,114 @@ scenario(
     await ui.click("quickRaiseResume");
     const done = await untilJob(["ready"]);
     equal(done.counters.matched, 3, "resumed and finished all threads");
+  },
+);
+
+scenario(
+  "reset all local data wipes batches, saved searches, history, form, and consent",
+  { pages: [[mkThread("a")]] },
+  async ({ ui, untilJob, untilNotice, panel }) => {
+    await ui.consent();
+    await ui.intent("emails");
+    await ui.set("fFrom", "billing@vendor.test");
+    await ui.set("presetName", "Vendor Bills");
+    await ui.click("savePreset");
+    await untilNotice('Saved "Vendor Bills"');
+    await ui.set("incremental", true);
+    await ui.click("start");
+    await untilJob(["ready"]);
+    check(await ui.visible("metricsGrid"), "metrics visible once batch exists");
+    await ui.click("save");
+    await untilNotice("Saved to Downloads");
+
+    await evaluate(panel, `document.getElementById('toolsSection').open = true`);
+    await ui.click("resetAllData");
+    await waitFor(() => ui.visible("confirmDialog"), "reset confirm dialog");
+    await ui.click("confirmAccept");
+    await untilNotice("All local InboxFoundry data cleared");
+
+    check(await ui.visible("consent"), "consent returns after reset");
+    check(await ui.disabled("start"), "Start locked again until consent");
+    check(!(await ui.visible("metricsGrid")), "metrics hidden after reset");
+    equal(
+      await evaluate(panel, `document.getElementById('fFrom').value`),
+      "",
+      "form reset",
+    );
+    const left = await evaluate(
+      panel,
+      `(async () => ({
+        jobs: (await store.listJobs()).length,
+        presets: (await store.listPresets()).length,
+        storage: await chrome.storage.local.get(['inboxFoundryPrivacyAcknowledgedV1', 'inboxFoundryCurrentJobId', 'inboxFoundryForm', 'inboxFoundryNextBatchNumber'])
+      }))()`,
+    );
+    equal(left.jobs, 0, "all jobs wiped");
+    equal(left.presets, 0, "all saved searches wiped");
+    equal(
+      left.storage.inboxFoundryPrivacyAcknowledgedV1,
+      undefined,
+      "consent wiped",
+    );
+    equal(left.storage.inboxFoundryCurrentJobId, undefined, "current job wiped");
+    equal(
+      left.storage.inboxFoundryNextBatchNumber,
+      undefined,
+      "batch counter wiped",
+    );
+  },
+);
+
+scenario(
+  "stale export lock recovers cleanly and format presets apply expected selections",
+  {
+    pages: [
+      [
+        mkThread("18f0000000000077", {
+          unread: true,
+          lastId: "18f0000000000077",
+          subject: "Single unread",
+        }),
+      ],
+    ],
+  },
+  async ({ ui, untilJob, gmail, panel }) => {
+    await ui.consent();
+    await ui.intent("both");
+    await ui.set("keepUnreadWhenPossible", true);
+    await ui.click("start");
+    await untilJob(["ready"]);
+    equal(
+      await evaluate(gmail, "window.__opens || 0"),
+      0,
+      "unread single email never opened in DOM",
+    );
+
+    // Simulate a stale export lock from a closed side-panel window (>10s old)
+    await evaluate(
+      panel,
+      `chrome.storage.local.set({ inboxFoundryActiveExport: { jobId: currentJob.id, ownerViewId: 'dead-view', stage: 'stuck', startedAt: Date.now() - 20000, heartbeatAt: Date.now() - 20000 } })`,
+    );
+    await delay(100);
+    await evaluate(panel, `tick()`);
+    check(
+      !(await ui.disabled("save")),
+      "stale export lock never blocks Save",
+    );
+
+    await evaluate(panel, `document.getElementById('saveFormats').open = true`);
+    await ui.click("presetEveryday");
+    const everyday = await evaluate(
+      panel,
+      `[...document.querySelectorAll('#formats input:checked')].map(i => i.value).sort()`,
+    );
+    equal(everyday, ["html", "manifest"], "Everyday preset selects html + manifest");
+    await ui.click("presetFilesOnly");
+    const filesOnly = await evaluate(
+      panel,
+      `[...document.querySelectorAll('#formats input:checked')].map(i => i.value)`,
+    );
+    equal(filesOnly, ["manifest"], "Files only preset selects manifest only");
   },
 );
 

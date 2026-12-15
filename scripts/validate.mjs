@@ -34,6 +34,10 @@ for (const file of scripts) {
 if (manifest.manifest_version !== 3) errors.push("manifest_version must be 3");
 if (manifest.version !== packageJson.version)
   errors.push("manifest.json and package.json versions must match");
+if (!manifest.name || manifest.name.length > 75)
+  errors.push("manifest name must be 1..75 characters");
+if (!manifest.description || manifest.description.length > 132)
+  errors.push("manifest description must be 1..132 characters");
 const expectedPermissions = [
   "downloads",
   "scripting",
@@ -66,6 +70,29 @@ for (const file of [
 ]) {
   if (!(await exists(file)))
     errors.push(`manifest references a missing file: ${file}`);
+}
+for (const sizeText of ["16", "32", "48", "128"]) {
+  const iconPath = manifest.icons?.[sizeText];
+  if (!iconPath) {
+    errors.push(`manifest icons missing size ${sizeText}`);
+    continue;
+  }
+  if (await exists(iconPath)) {
+    const bytes = await readFile(resolve(root, iconPath));
+    const isPng =
+      bytes.length >= 24 &&
+      bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    if (!isPng) errors.push(`icon ${iconPath} must be a PNG image`);
+    else {
+      const width = bytes.readUInt32BE(16);
+      const height = bytes.readUInt32BE(20);
+      const expected = Number(sizeText);
+      if (width !== expected || height !== expected)
+        errors.push(
+          `icon ${iconPath} is ${width}x${height}, expected ${expected}x${expected}`,
+        );
+    }
+  }
 }
 
 // The panel: scripts exist, no inline or remote code, every referenced element exists, every element is used.

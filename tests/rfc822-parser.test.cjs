@@ -66,3 +66,24 @@ test("derives plain text from HTML-only message and preserves non-attachment met
   assert.equal(parsed.dateIso, null);
   assert.equal(parsed.dateSource, "unknown");
 });
+
+test("handles RFC 2231 multi-segment filenames and whitespace-padded boundaries", () => {
+  const sample = [
+    "From: sender@example.test",
+    "Subject: RFC 2231",
+    'Content-Type: multipart/mixed; boundary="b2231"',
+    "",
+    "--b2231   ",
+    "Content-Type: application/pdf",
+    "Content-Disposition: attachment;",
+    " filename*0*=utf-8''Quarterly%20;",
+    " filename*1*=Report%202026.pdf",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("DATA").toString("base64"),
+    "--b2231--  ",
+  ].join("\r\n");
+  const parsed = rfc822.parseMessage(sample, { includeBytes: true });
+  assert.equal(parsed.attachments.length, 1);
+  assert.equal(parsed.attachments[0].fileName, "Quarterly Report 2026.pdf");
+});

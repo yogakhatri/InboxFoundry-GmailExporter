@@ -259,6 +259,7 @@ test("startup reconciles orphaned active jobs and cancels HTML disguised direct 
       onDeterminingFilename: hook(listeners.filename),
     },
   };
+  const patchCalls = [];
   const jobStore = {
     listJobs: async () => [
       { id: "j1", status: "running" },
@@ -270,7 +271,14 @@ test("startup reconciles orphaned active jobs and cancels HTML disguised direct 
       null,
     patchAttachment: async (id, patch) =>
       attachments.set(id, { ...attachments.get(id), ...patch }),
-    patchByChromeId: async () => null,
+    patchByChromeId: async (downloadId, patch) => {
+      patchCalls.push({ downloadId, patch });
+      const row = [...attachments.values()].find(
+        (item) => item.downloadId === downloadId,
+      );
+      if (row) attachments.set(row.id, { ...row, ...patch });
+      return row || null;
+    },
   };
   const context = vm.createContext({
     chrome,
@@ -279,6 +287,7 @@ test("startup reconciles orphaned active jobs and cancels HTML disguised direct 
     Date,
     Math,
     Map,
+    Set,
     Number,
     String,
     Promise,
@@ -294,9 +303,26 @@ test("startup reconciles orphaned active jobs and cancels HTML disguised direct 
   assert.equal(patched[0].id, "j1");
   assert.equal(patched[0].patch.status, "interrupted");
 
-  listeners.changed[0]({ id: 77, mime: { current: "text/html" } });
+  listeners.changed[0]({
+    id: 77,
+    mime: { current: "text/html" },
+    state: { current: "complete" },
+  });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(canceled, [77]);
   assert.deepEqual(erased, [77]);
   assert.equal(attachments.get("a").state, "failed");
+
+  // Chrome firing onErased after background.js erases a disguised HTML page must not overwrite failed.
+  listeners.erased[0](77);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attachments.get("a").state, "failed");
+  assert.match(attachments.get("a").error, /web page/);
+
+  // A genuinely user-erased non-rejected download is still marked erased.
+  attachments.set("u", { ...file, id: "u", state: "complete", downloadId: 88 });
+  listeners.erased[0](88);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attachments.get("u").state, "erased");
+  assert.equal(patchCalls.at(-1).downloadId, 88);
 });

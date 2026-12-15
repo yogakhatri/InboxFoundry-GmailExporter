@@ -214,30 +214,15 @@ async function startDirectDownload(attachmentId) {
   return { ok: true, downloadId: id };
 }
 
+const rejectedDownloads = new Set();
+
+function applyDownloadPatch(downloadId, patch) {
+  if (!Object.keys(patch).length) return Promise.resolve(null);
+  return jobStore.patchByChromeId(downloadId, patch);
+}
+
 chrome.downloads.onChanged.addListener((delta) => {
-  const mime = delta.mime?.current;
-  if (mime && /text\/html/i.test(mime)) {
-    jobStore
-      .getByChromeId?.(delta.id)
-      ?.then((attachment) => {
-        if (!attachment || /\.html?$/i.test(attachment.fileName || "")) return;
-        chrome.downloads.cancel?.(delta.id, () => {
-          void chrome.runtime.lastError;
-          chrome.downloads.erase?.({ id: delta.id }, () => {
-            void chrome.runtime.lastError;
-          });
-        });
-        return jobStore.patchAttachment(attachment.id, {
-          state: "failed",
-          error:
-            "Gmail returned a web page instead of this file. It may be blocked by a virus warning, or you may be signed out.",
-          finishedAt: new Date().toISOString(),
-        });
-      })
-      .catch((error) =>
-        console.error("[InboxFoundry] Could not inspect download MIME", error),
-      );
-  }
+  if (rejectedDownloads.has(delta.id)) return;
   const patch = {};
   if (delta.state?.current) patch.state = delta.state.current;
   if (delta.error?.current) patch.error = delta.error.current;
@@ -245,15 +230,46 @@ chrome.downloads.onChanged.addListener((delta) => {
   if (delta.fileSize?.current != null) patch.fileSize = delta.fileSize.current;
   if (patch.state === "complete" || patch.state === "interrupted")
     patch.finishedAt = new Date().toISOString();
-  if (!Object.keys(patch).length) return;
-  jobStore
-    .patchByChromeId(delta.id, patch)
-    .catch((error) =>
-      console.error("[InboxFoundry] Could not update a download", error),
-    );
+
+  const mime = delta.mime?.current;
+  if (mime && /text\/html/i.test(mime)) {
+    jobStore
+      .getByChromeId?.(delta.id)
+      ?.then((attachment) => {
+        if (attachment && !/\.html?$/i.test(attachment.fileName || "")) {
+          rejectedDownloads.add(delta.id);
+          const timer = setTimeout(
+            () => rejectedDownloads.delete(delta.id),
+            30000,
+          );
+          if (typeof timer?.unref === "function") timer.unref();
+          chrome.downloads.cancel?.(delta.id, () => {
+            void chrome.runtime.lastError;
+            chrome.downloads.erase?.({ id: delta.id }, () => {
+              void chrome.runtime.lastError;
+            });
+          });
+          return jobStore.patchAttachment(attachment.id, {
+            state: "failed",
+            error:
+              "Gmail returned a web page instead of this file. It may be blocked by a virus warning, or you may be signed out.",
+            finishedAt: new Date().toISOString(),
+          });
+        }
+        return applyDownloadPatch(delta.id, patch);
+      })
+      .catch((error) =>
+        console.error("[InboxFoundry] Could not inspect download MIME", error),
+      );
+    return;
+  }
+  applyDownloadPatch(delta.id, patch).catch((error) =>
+    console.error("[InboxFoundry] Could not update a download", error),
+  );
 });
 
 chrome.downloads.onErased.addListener((id) => {
+  if (rejectedDownloads.delete(id)) return;
   jobStore
     .patchByChromeId(id, {
       state: "erased",

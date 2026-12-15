@@ -1,12 +1,20 @@
 # Privacy
 
-Last updated: November 9, 2026
+Last updated: December 6, 2026
 
-InboxFoundry works entirely in your browser. It has no server, account, analytics, advertising, or telemetry, and contains no remote code.
+InboxFoundry works entirely in your browser. It has no server, account, analytics, advertising, or telemetry, uses zero AI/ML services, and contains no remote code.
+
+## Chrome Web Store Limited Use Compliance
+
+InboxFoundry's use and transfer of information received from Google properties strictly adheres to Chrome Web Store User Data Policy, including Limited Use requirements:
+
+- **Single user-facing purpose:** Email and attachment data is accessed solely to search, preview, and export the Gmail conversations you explicitly select onto your own computer.
+- **No external transmission or sale:** InboxFoundry never transmits, sells, shares, or transfers Gmail content, addresses, or metadata to the developer or any third party.
+- **No secondary uses:** Data is never used for advertising, profiling, analytics, creditworthiness, or training AI/ML models, and no human reads your data.
 
 ## What it reads
 
-Only after you start a search, it reads what Gmail shows in the active tab: subjects, senders, recipients, dates, message text and HTML, attachment names and sizes, and attachment download links. Until you use the side panel, no InboxFoundry code runs in Gmail.
+Only after you accept the in-panel notice and start a scan or preview, it reads what Gmail shows in the active tab: subjects, senders, recipients, dates, message text and HTML, attachment names and sizes, and attachment/original-message links. The optional read-only **Run check** button under **Batches, data and help** can run independently for troubleshooting and reports only structural counts and fetch status, never mail content. Until you interact with the side panel, no InboxFoundry code runs in Gmail.
 
 ## What it changes in Gmail
 
@@ -14,16 +22,16 @@ It opens conversations the way you would, so **Gmail marks them as read**. It re
 
 ## Where data goes
 
-- Captured mail is stored in this browser's extension storage (IndexedDB) so you can review, resume, and save it.
-- Files you save go to your Downloads folder under `InboxFoundry`, normally as one ZIP.
-- A list of what you've already exported, holding Gmail thread and message IDs but no content, is kept so repeat exports can skip it. Clear it with **Forget what was already saved**.
-- Your search form and saved searches are stored locally and may contain addresses or terms you typed.
+- Captured mail is stored locally in this browser's extension storage (IndexedDB) so you can review, resume, and save it.
+- Files you save go directly to your computer (`Downloads/InboxFoundry` or a folder you choose).
+- A repeat-export history (`ledger`, holding Gmail thread and message IDs but no message bodies) is kept locally so repeat exports can skip already-saved mail. Clear it with **Forget what was already saved**.
+- Your current search form (`chrome.storage.local`) and saved searches (`IndexedDB`) stay locally in the browser and may contain addresses or terms you typed.
 
-The extension sends mail data nowhere. Attachment and original-email requests go only to Gmail (`mail.google.com` and Google's attachment servers), using your existing Gmail session. Chrome may apply its own services, such as download safety checks, according to your browser settings.
+The extension sends mail data nowhere. Attachment and original-email requests go only to Gmail (`mail.google.com` and Google's attachment servers `*.googleusercontent.com`), using your existing Gmail session. Chrome may apply its own services, such as download safety checks, according to your browser settings.
 
 ## Keeping and deleting
 
-Nothing is deleted automatically. Captured mail stays until you delete the batch, delete all batches, remove the extension, or clear its storage. Deleting a batch doesn't touch files already saved to disk.
+Nothing is deleted automatically. Captured mail stays until you delete a batch (**Delete this batch from the browser**), delete all batches (**Delete all batches**), wipe everything (**Reset all local data**, which deletes all batches, saved searches, repeat-export history, form fields, and first-run consent), remove the extension, or clear its browser storage. Deleting browser data doesn't touch files already saved to disk.
 
 ## Encryption and hiding addresses
 

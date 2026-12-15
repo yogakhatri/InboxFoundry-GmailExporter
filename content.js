@@ -1073,15 +1073,19 @@
     await sleep(300);
   }
 
-  async function startScan(rawConfig) {
-    if (state.running)
-      throw new Error("A job is already running in this Gmail tab.");
-    await ensureTabId();
+  async function requireConsent() {
     const consent = await chrome.storage.local.get(CONSENT_KEY);
     if (consent[CONSENT_KEY] !== true)
       throw new Error(
         "Please read and accept the notice in the InboxFoundry panel first.",
       );
+  }
+
+  async function startScan(rawConfig) {
+    if (state.running)
+      throw new Error("A job is already running in this Gmail tab.");
+    await ensureTabId();
+    await requireConsent();
     await assertNoOtherLiveJob(null);
 
     const config = schema.normalizeConfig(rawConfig);
@@ -1138,6 +1142,7 @@
     if (state.running)
       throw new Error("A job is already running in this Gmail tab.");
     await ensureTabId();
+    await requireConsent();
     await loadJob(jobId);
     if (!jobMachine.isResumable(state.job) && !jobMachine.isActive(state.job))
       throw new Error("This batch has nothing to resume.");
@@ -1421,6 +1426,7 @@
     },
     SESSION_KEY: () => ({ ik: gmailOriginal.findIk(document) || "" }),
     PREVIEW_THREAD: async (message) => {
+      await requireConsent();
       if (!gmail.isThreadOpen())
         throw new Error(
           "Open a conversation in Gmail to preview it. Nothing is saved or downloaded.",

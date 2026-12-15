@@ -559,3 +559,77 @@ test("buildToDirectory streams cached originals, RFC 822 attachments, formats, a
   assert.equal(attachments[0].state, "complete");
   assert.equal(attachments[0].method, "folder");
 });
+
+test("DirectoryTarget deduplicates names case-insensitively", async () => {
+  const written = new Set();
+  const mkDir = (prefix = "") => ({
+    async getDirectoryHandle(name) {
+      return mkDir(prefix ? `${prefix}/${name}` : name);
+    },
+    async getFileHandle(name) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      return {
+        async createWritable() {
+          return {
+            async write() {},
+            async close() {
+              written.add(path);
+            },
+            async abort() {},
+          };
+        },
+      };
+    },
+  });
+  const threads = [{ id: "j:a", outcome: "matched" }];
+  const records = [
+    {
+      id: "j:a",
+      record: {
+        recordId: "r1",
+        subject: "Case",
+        folder: "Batch 001/00001 - Case",
+        messages: [
+          {
+            index: 1,
+            from: "a@b.c",
+            bodyTextRaw: "body",
+            attachments: [
+              { ordinal: 1, fileName: "Report.pdf" },
+              { ordinal: 2, fileName: "report.pdf" },
+            ],
+          },
+        ],
+      },
+    },
+  ];
+  const attachments = [
+    {
+      id: "j:a:a:1:1",
+      threadId: "j:a",
+      fileName: "Report.pdf",
+      url: "https://mail.google.com/1",
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Case/Message-001",
+    },
+    {
+      id: "j:a:a:1:2",
+      threadId: "j:a",
+      fileName: "report.pdf",
+      url: "https://mail.google.com/2",
+      selected: true,
+      state: "discovered",
+      folder: "Batch 001/00001 - Case/Message-001",
+    },
+  ];
+  await exporter.buildToDirectory(job, ["json"], mkDir(), {
+    store: fakeStore(threads, records, attachments),
+    wait: noWait,
+    fetchImpl: async () => response(200, "application/pdf", "ok"),
+  });
+  assert.ok(written.has("Batch 001/attachments/00001 - Case/Message-001/Report.pdf"));
+  assert.ok(
+    written.has("Batch 001/attachments/00001 - Case/Message-001/report (2).pdf"),
+  );
+});

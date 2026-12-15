@@ -286,3 +286,17 @@ test("encryption round-trips across chunks and rejects tampering", async () => {
   const decLong = await engine.decryptBlob(longHeader, "correct horse battery");
   assert.equal(decLong.contentName, longName);
 });
+
+test("ZipBuilder deduplicates file names case-insensitively for Windows/macOS compatibility", async () => {
+  const zip = new engine.ZipBuilder({ compress: false });
+  assert.equal(await zip.add("attachments/Report.pdf", "upper"), "attachments/Report.pdf");
+  assert.equal(
+    await zip.add("attachments/report.pdf", "lower"),
+    "attachments/report (2).pdf",
+  );
+  const entries = await unzipEntries(zip.finish());
+  assert.deepEqual(Object.keys(entries), [
+    "attachments/Report.pdf",
+    "attachments/report (2).pdf",
+  ]);
+});

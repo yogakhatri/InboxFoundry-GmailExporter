@@ -15,7 +15,8 @@
     "test": "npm run test:unit && npm run validate",
     "test:e2e": "node tests/e2e/run.mjs",
     "test:all": "npm test && npm run test:e2e",
-    "package": "npm test && node scripts/package.mjs"
+    "package": "npm test && node scripts/package.mjs",
+    "store:assets": "node scripts/generate-store-assets.mjs"
   },
   "devDependencies": {
     "eslint": "^9.0.0"
